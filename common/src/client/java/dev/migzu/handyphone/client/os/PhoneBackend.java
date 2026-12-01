@@ -44,6 +44,21 @@ public interface PhoneBackend {
 	 */
 	boolean uploadPhoto(byte[] jpeg, boolean fromComputer);
 
+	/**
+	 * Envia um clipe de vídeo (1.6, arquivo HPCLIP) para a galeria; a resposta chega por {@link PhoneOS#applyClipUploadResult}. Falso se
+	 * não dá para enviar agora (sem servidor ou servidor antigo).
+	 */
+	default boolean uploadClip(byte[] clip, boolean fromComputer) {
+		return false;
+	}
+
+	/**
+	 * Pede o arquivo de um clipe (1.6 C). A resposta chega por {@link PhoneOS#applyClipData} (inteiro, já conferido) ou
+	 * {@link PhoneOS#applyClipUnavailable}.
+	 */
+	default void requestClip(long id) {
+	}
+
 	/** Apaga uma foto da galeria. */
 	void deletePhoto(long id);
 
@@ -90,6 +105,33 @@ public interface PhoneBackend {
 
 	/** Denuncia uma publicação para os administradores (ela some do feed de quem denunciou). */
 	default void feedReport(long post) {
+	}
+
+	/** Fotos de perfil (1.5): troca (photo 0 = tira) e pede a foto de uma chave. */
+	default void avatarSet(int kind, long target, long photo, int x, int y, int size) {
+	}
+
+	default void avatarGet(int kind, String key) {
+	}
+
+	/** Pede os ids das fotos da galeria que podem virar foto de perfil (chega como a lista do scroll.in, {@code feedEligible}). */
+	default void avatarEligible() {
+	}
+
+	/** Grupos (1.5): convidar números (só o dono). */
+	default void groupInvite(long conversation, List<String> numbers) {
+	}
+
+	/** Aceita ou recusa um convite. */
+	default void groupAnswer(long conversation, boolean accept) {
+	}
+
+	/** Renomeia o grupo (só o dono). */
+	default void groupRename(long conversation, String title) {
+	}
+
+	/** Pede as informações do grupo (dono, membros, convidados). */
+	default void groupInfo(long conversation) {
 	}
 
 	/** Manda, em uma conversa, uma foto da galeria. */

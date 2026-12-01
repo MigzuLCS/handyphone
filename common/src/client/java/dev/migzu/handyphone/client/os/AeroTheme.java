@@ -50,7 +50,6 @@ final class AeroTheme extends Theme {
 
 	private static final Color HOLO = new Color(0x35B5E5);
 
-	private BufferedImage wallpaper;
 
 	@Override
 	String id() {
@@ -164,7 +163,7 @@ final class AeroTheme extends Theme {
 		float u = clamp01(os.unlock.f());
 		float a = clamp01(os.appOpen.f());
 
-		drawWallpaper(g, pixelScale);
+		drawWallpaper(g, os, pixelScale);
 		if (!homeCovered(os, a)) {
 			if (u > 0.001f) {
 				drawHome(g, os, u);
@@ -177,6 +176,7 @@ final class AeroTheme extends Theme {
 			drawApp(g, os, os.apps.get(os.openApp), a);
 		}
 		drawStatusBar(g, os);
+		os.drawGarland(g, SX + 2, SY + STATUS_H + 1f, SW - 4, a);
 
 		// Reflexo do vidro.
 		g.setPaint(new GradientPaint(SX, SY, new Color(255, 255, 255, 20), SX + SW * 0.7f, SY + SH * 0.35f, new Color(255, 255, 255, 0)));
@@ -223,60 +223,49 @@ final class AeroTheme extends Theme {
 		g.fill(new RoundRectangle2D.Float(KEY_CX - KEY_W / 2f + 4, KEY_CY - KEY_H / 2f + 2.4f, KEY_W - 8, 3.2f, 3.2f, 3.2f));
 	}
 
-	private void drawWallpaper(Graphics2D g, float pixelScale) {
-		int w = Math.round(FACE_W * pixelScale), h = Math.round(FACE_H * pixelScale);
-		if (wallpaper == null || wallpaper.getWidth() != w) {
-			wallpaper = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
-			Graphics2D wg = wallpaper.createGraphics();
-			wg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-			wg.scale(pixelScale, pixelScale);
-			wg.setPaint(new LinearGradientPaint(0, SY, 0, SY + SH, new float[] {0f, 0.55f, 1f},
-				new Color[] {new Color(0x062E7A), new Color(0x1C7FD6), new Color(0x3FA9E6)}));
-			wg.fillRect(0, 0, FACE_W, FACE_H);
-			// Clarão vindo de cima.
-			wg.setPaint(new RadialGradientPaint(FACE_W * 0.3f, SY + 60, 190, new float[] {0f, 1f},
-				new Color[] {new Color(170, 230, 255, 120), new Color(170, 230, 255, 0)}));
-			wg.fillRect(0, 0, FACE_W, FACE_H);
-			// Formas translúcidas (bokeh): hexágonos e círculos.
-			Random random = new Random(7);
-			for (int i = 0; i < 22; i++) {
-				float cx = SX + random.nextFloat() * SW, cy = SY + 90 + random.nextFloat() * (SH - 90), r = 9 + random.nextFloat() * 26;
-				wg.setColor(new Color(255, 255, 255, 14 + random.nextInt(28)));
-				if (i % 3 == 0) {
-					wg.fill(new Ellipse2D.Float(cx - r, cy - r, r * 2, r * 2));
-				} else {
-					Path2D hex = new Path2D.Float();
-					for (int k = 0; k < 6; k++) {
-						double ang = Math.PI / 3 * k + Math.PI / 6;
-						float px = cx + r * (float) Math.cos(ang), py = cy + r * (float) Math.sin(ang);
-						if (k == 0) {
-							hex.moveTo(px, py);
-						} else {
-							hex.lineTo(px, py);
-						}
+	@Override
+	void paintDefaultWallpaper(Graphics2D wg) {
+		wg.setPaint(new LinearGradientPaint(0, SY, 0, SY + SH, new float[] {0f, 0.55f, 1f},
+			new Color[] {new Color(0x062E7A), new Color(0x1C7FD6), new Color(0x3FA9E6)}));
+		wg.fillRect(0, 0, FACE_W, FACE_H);
+		// Clarão vindo de cima.
+		wg.setPaint(new RadialGradientPaint(FACE_W * 0.3f, SY + 60, 190, new float[] {0f, 1f},
+			new Color[] {new Color(170, 230, 255, 120), new Color(170, 230, 255, 0)}));
+		wg.fillRect(0, 0, FACE_W, FACE_H);
+		// Formas translúcidas (bokeh): hexágonos e círculos.
+		Random random = new Random(7);
+		for (int i = 0; i < 22; i++) {
+			float cx = SX + random.nextFloat() * SW, cy = SY + 90 + random.nextFloat() * (SH - 90), r = 9 + random.nextFloat() * 26;
+			wg.setColor(new Color(255, 255, 255, 14 + random.nextInt(28)));
+			if (i % 3 == 0) {
+				wg.fill(new Ellipse2D.Float(cx - r, cy - r, r * 2, r * 2));
+			} else {
+				Path2D hex = new Path2D.Float();
+				for (int k = 0; k < 6; k++) {
+					double ang = Math.PI / 3 * k + Math.PI / 6;
+					float px = cx + r * (float) Math.cos(ang), py = cy + r * (float) Math.sin(ang);
+					if (k == 0) {
+						hex.moveTo(px, py);
+					} else {
+						hex.lineTo(px, py);
 					}
-					hex.closePath();
-					wg.fill(hex);
 				}
+				hex.closePath();
+				wg.fill(hex);
 			}
-			// Ondas de água embaixo.
-			for (int i = 0; i < 3; i++) {
-				Path2D wave = new Path2D.Float();
-				float y0 = SY + SH - 62 + i * 20;
-				wave.moveTo(SX, y0);
-				wave.curveTo(SX + SW * 0.3f, y0 - 22, SX + SW * 0.6f, y0 + 20, SX + SW, y0 - 8);
-				wave.lineTo(SX + SW, SY + SH);
-				wave.lineTo(SX, SY + SH);
-				wave.closePath();
-				wg.setColor(new Color(255, 255, 255, 30));
-				wg.fill(wave);
-			}
-			wg.dispose();
 		}
-		AffineTransform t = g.getTransform();
-		g.scale(1 / pixelScale, 1 / pixelScale);
-		g.drawImage(wallpaper, 0, 0, null);
-		g.setTransform(t);
+		// Ondas de água embaixo.
+		for (int i = 0; i < 3; i++) {
+			Path2D wave = new Path2D.Float();
+			float y0 = SY + SH - 62 + i * 20;
+			wave.moveTo(SX, y0);
+			wave.curveTo(SX + SW * 0.3f, y0 - 22, SX + SW * 0.6f, y0 + 20, SX + SW, y0 - 8);
+			wave.lineTo(SX + SW, SY + SH);
+			wave.lineTo(SX, SY + SH);
+			wave.closePath();
+			wg.setColor(new Color(255, 255, 255, 30));
+			wg.fill(wave);
+		}
 	}
 
 	private void drawStatusBar(Graphics2D g, PhoneOS os) {

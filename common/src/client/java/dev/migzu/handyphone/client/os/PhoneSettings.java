@@ -63,6 +63,24 @@ public final class PhoneSettings {
 	private String theme = PhoneOS.DEFAULT_THEME;
 	/** Cor do aparelho em 0xRRGGBB; -1 = a cor do próprio tema. */
 	private int accent = -1;
+	/**
+	 * Papel de parede (1.5, ver {@link Wallpapers}): "auto" = nunca escolheu (o do tema, e o de Natal em dezembro), "theme" = o do tema
+	 * sempre, ou um dos prontos, ou "photo" (a foto guardada neste computador). Id desconhecido (versão futura) aparece como o do tema.
+	 */
+	private String wallpaper = Wallpapers.AUTO;
+	/** Enfeite de fim de ano (neve, pisca-pisca e o papel de parede de Natal), só em dezembro. Arquivo sem o campo = ligado. */
+	private boolean seasonal = true;
+	/** Assistente de boas-vindas (1.5) terminado ou pulado: não aparece de novo. */
+	private boolean welcomeDone = false;
+	/** Bolinhas de notificação ao lado da barra de itens (1.5). Arquivo sem o campo = ligadas. */
+	private boolean hudIcons = true;
+	/** Quais bolinhas aparecem (com a chave geral ligada): mensagens, chamadas perdidas, localização, scroll.in. Sem o campo = todas. */
+	private boolean hudMessages = true, hudMissed = true, hudLive = true, hudFeed = true;
+	/**
+	 * Hora (do servidor, ms) da última vez que o jogador abriu o Telefone: as chamadas perdidas depois dela contam na bolinha. 0 = nunca
+	 * (a primeira lista de chamadas não conta o histórico antigo). Não é uma opção: só fica no arquivo para valer entre sessões.
+	 */
+	private long callsSeenAt = 0;
 	// Navegação
 	private String highlight = Highlight.FLUID.id;
 	/**
@@ -106,6 +124,15 @@ public final class PhoneSettings {
 		PhoneSettings c = new PhoneSettings();
 		c.theme = theme;
 		c.accent = accent;
+		c.wallpaper = wallpaper;
+		c.seasonal = seasonal;
+		c.welcomeDone = welcomeDone;
+		c.hudIcons = hudIcons;
+		c.hudMessages = hudMessages;
+		c.hudMissed = hudMissed;
+		c.hudLive = hudLive;
+		c.hudFeed = hudFeed;
+		c.callsSeenAt = callsSeenAt;
 		c.highlight = highlight;
 		c.highlightAnimated = highlightAnimated;
 		c.highlightColor = highlightColor;
@@ -136,6 +163,7 @@ public final class PhoneSettings {
 		if (accent != -1) {
 			accent &= 0xFFFFFF;
 		}
+		wallpaper = wallpaper == null || wallpaper.isBlank() ? Wallpapers.AUTO : wallpaper.trim();
 		highlight = Highlight.of(highlight).id;
 		if (Boolean.FALSE.equals(highlightAnimated)) {
 			highlight = Highlight.SIMPLE.id;
@@ -328,6 +356,90 @@ public final class PhoneSettings {
 		return true;
 	}
 
+	public String wallpaper() {
+		return wallpaper;
+	}
+
+	boolean setWallpaper(String id) {
+		String v = id == null || id.isBlank() ? Wallpapers.AUTO : id;
+		if (v.equals(wallpaper)) {
+			return false;
+		}
+		wallpaper = v;
+		return true;
+	}
+
+	public boolean hudIcons() {
+		return hudIcons;
+	}
+
+	boolean setHudIcons(boolean v) {
+		if (v == hudIcons) {
+			return false;
+		}
+		hudIcons = v;
+		return true;
+	}
+
+	/** A bolinha do tipo ({@code PhoneData.Badges.MESSAGES...}) aparece? */
+	public boolean hudShows(int type) {
+		return switch (type) {
+			case PhoneData.Badges.MESSAGES -> hudMessages;
+			case PhoneData.Badges.MISSED -> hudMissed;
+			case PhoneData.Badges.LIVE -> hudLive;
+			default -> hudFeed;
+		};
+	}
+
+	boolean setHudShows(int type, boolean v) {
+		if (hudShows(type) == v) {
+			return false;
+		}
+		switch (type) {
+			case PhoneData.Badges.MESSAGES -> hudMessages = v;
+			case PhoneData.Badges.MISSED -> hudMissed = v;
+			case PhoneData.Badges.LIVE -> hudLive = v;
+			default -> hudFeed = v;
+		}
+		return true;
+	}
+
+	public long callsSeenAt() {
+		return callsSeenAt;
+	}
+
+	boolean setCallsSeenAt(long v) {
+		if (v == callsSeenAt) {
+			return false;
+		}
+		callsSeenAt = v;
+		return true;
+	}
+
+	public boolean welcomeDone() {
+		return welcomeDone;
+	}
+
+	boolean setWelcomeDone(boolean v) {
+		if (v == welcomeDone) {
+			return false;
+		}
+		welcomeDone = v;
+		return true;
+	}
+
+	public boolean seasonal() {
+		return seasonal;
+	}
+
+	boolean setSeasonal(boolean v) {
+		if (v == seasonal) {
+			return false;
+		}
+		seasonal = v;
+		return true;
+	}
+
 	/** Os outros jogadores veem o celular na mão deste (Ajustes > Privacidade). */
 	public boolean showToOthers() {
 		return showToOthers;
@@ -371,6 +483,15 @@ public final class PhoneSettings {
 
 	public int localPhotosMb() {
 		return localPhotosMb;
+	}
+
+	boolean setLocalPhotosMb(int mb) {
+		int v = clamp(mb, 50, 20_000);
+		if (v == localPhotosMb) {
+			return false;
+		}
+		localPhotosMb = v;
+		return true;
 	}
 
 	public boolean cameraGrid() {

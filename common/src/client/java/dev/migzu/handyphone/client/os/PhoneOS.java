@@ -91,6 +91,12 @@ public final class PhoneOS {
 	/** A tela da ligação (sobre tudo, menos o aviso) e a barra verde de quando ela está minimizada. */
 	private final CallScreen callScreen = new CallScreen();
 	private boolean pressedCall;
+	// Assistente de boas-vindas (1.5): camada de tela cheia, abaixo da ligação e da janela de confirmação.
+	final WelcomeScreen welcome = new WelcomeScreen();
+	private boolean welcomeOpen;
+	/** Só o jogo liga (os testes sem jogo e os de jogo não querem o assistente na frente da tela inicial). */
+	private boolean welcomeEnabled;
+	private boolean pressedWelcome;
 	private long pressedCallId;
 	/** Apps que já têm conteúdo de verdade; os outros mostram "Em breve". */
 	private final Map<String, AppContent> contents = Map.of(
@@ -105,7 +111,8 @@ public final class PhoneOS {
 		return thread;
 	});
 	/** Uma imagem do computador já reduzida e recodificada, esperando a confirmação do jogador. */
-	private record PendingImport(byte[] jpeg, BufferedImage preview, String label) {
+	/** @param clip um GIF animado convertido em clipe (1.6 D; {@code jpeg} null), ou null para uma foto */
+	private record PendingImport(byte[] jpeg, BufferedImage preview, String label, GifClip.Result clip) {
 	}
 
 	/** Fotos em processamento ou na fila de envio que o celular aceita ao mesmo tempo. */
@@ -175,6 +182,14 @@ public final class PhoneOS {
 	private volatile PhoneData.HudView hud = PhoneData.HudView.NONE;
 	/** Instantâneo da ligação para o áudio e o HUD (lido sem trava). */
 	private volatile PhoneData.CallView callView = PhoneData.CallView.NONE;
+	// Bolinhas de notificação na tela do jogo (1.5).
+	private volatile PhoneData.Badges badges = PhoneData.Badges.NONE;
+	/** Ordem das bolinhas, a mais nova primeiro (vai para a esquerda e empurra as outras): o tipo que acabou de crescer vai para a frente. */
+	private final List<Integer> badgeOrder = new ArrayList<>();
+	/** Quem começou a compartilhar a localização ao vivo e ainda não foi visto no Mapa. */
+	private final java.util.Set<String> liveUnseen = new java.util.LinkedHashSet<>();
+	/** Curtidas, comentários (e denúncias, para administradores) no scroll.in desde a última vez no app. */
+	private int feedUnseen;
 	private long lastCallSecondShown = -1;
 	/** Já avisamos o servidor que estamos olhando posições ao vivo? */
 	private boolean watchSent;
@@ -214,6 +229,172 @@ public final class PhoneOS {
 	/** Um clique da roda chegou e ainda não tocou o "tic" (um por clique, não um por fração entregue). */
 	private boolean scrollTickArmed;
 
+	// ------------------------------------------------------------------ papel de parede e enfeite de dezembro (1.5)
+
+	/** Dezembro no computador do jogador; refeito a cada minuto (o mês vira com o jogo aberto). */
+	private boolean christmas = Season.christmasNow();
+	/** Último quadro da neve já pedido (a neve anda {@link #SNOW_FPS} vezes por segundo, só na tela inicial e de bloqueio). */
+	private long snowFrame = -1;
+	/** Quadros de neve por segundo. Cada um só cola a tela pronta e desenha os flocos por cima (ver {@link #render}). */
+	static final int SNOW_FPS = 12;
+	/** Um quadro de neve pedido (sem mais nada mudado: a tela pronta serve). */
+	private boolean snowDirty;
+	/** A tela pronta sem a neve, e se ela ficou velha (algo mudou desde que foi desenhada). */
+	private BufferedImage snowBase;
+	private boolean snowBaseStale = true;
+
+	/** A foto do papel de parede (neste computador, vale em todo servidor) e o arquivo onde fica; null = sem foto / sem disco. */
+	private volatile BufferedImage wallpaperPhoto;
+	private volatile java.nio.file.Path wallpaperFile;
+	/** Muda a cada foto nova, para o tema refazer a imagem pronta. */
+	private volatile int wallpaperPhotoVersion;
+	/** Foto esperando chegar inteira do servidor para virar papel de parede (-1 = nenhuma) e desde quando. */
+	private long wallpaperPending = -1;
+	private double wallpaperPendingSince;
+	/** Lado maior da foto guardada (a tela tem ~400 pontos x 2,5 pixels). */
+	static final int WALLPAPER_MAX_DIM = 1024;
+
+	/** O papel de parede que vale agora (o id que o tema desenha). */
+	String wallpaperKey() {
+		String w = settings.wallpaper();
+		if (Wallpapers.AUTO.equals(w)) {
+			return seasonalActive() ? Wallpapers.CHRISTMAS : Wallpapers.DEFAULT;
+		}
+		if (Wallpapers.THEME.equals(w) || Wallpapers.CHRISTMAS.equals(w) && !seasonalActive()) {
+			return Wallpapers.DEFAULT;
+		}
+		if (Wallpapers.PHOTO.equals(w)) {
+			return wallpaperPhoto == null ? Wallpapers.DEFAULT : Wallpapers.PHOTO + ":" + wallpaperPhotoVersion;
+		}
+		return w;
+	}
+
+	/** A escolha que aparece marcada nos Ajustes (o "auto" aparece como o que está valendo: Natal em dezembro, senão o do tema). */
+	String wallpaperChoice() {
+		String key = wallpaperKey();
+		return key.startsWith(Wallpapers.PHOTO) ? Wallpapers.PHOTO : key;
+	}
+
+	BufferedImage wallpaperPhoto() {
+		return wallpaperPhoto;
+	}
+
+	/** Dezembro e o enfeite ligado: neve na tela inicial e de bloqueio, pisca-pisca embaixo da barra de status. */
+	boolean seasonalActive() {
+		return settings.seasonal() && christmas && !still;
+	}
+
+	/** Dezembro (para os Ajustes mostrarem a chave do enfeite e o papel de parede de Natal). */
+	boolean isChristmasSeason() {
+		return christmas;
+	}
+
+	void setWallpaper(String id) {
+		changeSettings(s -> s.setWallpaper(id));
+	}
+
+	void setSeasonal(boolean on) {
+		changeSettings(s -> s.setSeasonal(on));
+	}
+
+	/**
+	 * Arquivo da foto do papel de parede (no jogo, {@code <jogo>/handyphone/wallpaper.jpg}); lê a que já existe fora da thread de
+	 * desenho. O arquivo é tratado como suspeito: tamanho máximo, sem link e só JPEG básico ({@code PhotoCodec.decodeStored}).
+	 */
+	public void setWallpaperFile(java.nio.file.Path file) {
+		wallpaperFile = file;
+		if (file == null) {
+			return;
+		}
+		IMAGE_WORK.execute(() -> {
+			try {
+				if (java.nio.file.Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS) && java.nio.file.Files.size(file) <= 4L << 20) {
+					BufferedImage img = dev.migzu.handyphone.photo.PhotoCodec.decodeStored(java.nio.file.Files.readAllBytes(file));
+					synchronized (PhoneOS.this) {
+						wallpaperPhoto = img;
+						wallpaperPhotoVersion++;
+						dirty = true;
+					}
+				}
+			} catch (IOException | RuntimeException | dev.migzu.handyphone.photo.PhotoCodec.PhotoException e) {
+				// Arquivo estragado ou estranho: fica o papel de parede do tema.
+			}
+		});
+	}
+
+	/** Usa uma foto (da galeria ou de uma conversa) como papel de parede: baixa inteira, guarda neste computador e troca. */
+	void useAsWallpaper(long photoId) {
+		wallpaperPending = photoId;
+		wallpaperPendingSince = time;
+		dirty = true;
+	}
+
+	/** Troca a foto do papel de parede, escolhe "Foto" e grava o arquivo (se houver disco), fora da thread de desenho. */
+	void setWallpaperImage(BufferedImage img) {
+		BufferedImage copy = fitWallpaper(img);
+		wallpaperPhoto = copy;
+		wallpaperPhotoVersion++;
+		changeSettings(s -> s.setWallpaper(Wallpapers.PHOTO));
+		dirty = true;
+		java.nio.file.Path file = wallpaperFile;
+		if (file != null) {
+			IMAGE_WORK.execute(() -> {
+				try {
+					java.nio.file.Files.createDirectories(file.getParent());
+					java.nio.file.Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+					if (javax.imageio.ImageIO.write(copy, "jpg", tmp.toFile())) {
+						java.nio.file.Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+					}
+				} catch (IOException | RuntimeException e) {
+					// Sem disco: vale só até fechar o jogo.
+				}
+			});
+		}
+	}
+
+	/** Cópia RGB, reduzida se passar de {@link #WALLPAPER_MAX_DIM}. */
+	private static BufferedImage fitWallpaper(BufferedImage img) {
+		float k = Math.min(1f, WALLPAPER_MAX_DIM / (float) Math.max(img.getWidth(), img.getHeight()));
+		int w = Math.max(1, Math.round(img.getWidth() * k)), h = Math.max(1, Math.round(img.getHeight() * k));
+		BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+		Graphics2D g = out.createGraphics();
+		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+		g.drawImage(img, 0, 0, w, h, null);
+		g.dispose();
+		return out;
+	}
+
+	private void stepWallpaper() {
+		if (wallpaperPending < 0) {
+			return;
+		}
+		long id = wallpaperPending;
+		BufferedImage full = data.photos.full(id, backend, time);
+		if (full != null) {
+			wallpaperPending = -1;
+			setWallpaperImage(full);
+			photoNotice(Lang.t("handyphone.photo.wallpaper_set"), false);
+		} else if (data.photos.isGone(id) || time - wallpaperPendingSince > EXPORT_TIMEOUT) {
+			wallpaperPending = -1;
+			photoNotice(Lang.t("handyphone.photo.wallpaper_failed"), true);
+		}
+	}
+
+	/** Pisca-pisca logo abaixo da barra de status (o tema chama depois da barra), some com um app aberto. */
+	void drawGarland(Graphics2D g, float x, float y, float w, float appOpen) {
+		if (seasonalActive()) {
+			Wallpapers.garland(g, x, y, w, 1f - Ui.clamp01(appOpen * 1.6f));
+		}
+	}
+
+	/** Quanto da neve aparece: some com um app aberto, uma janela de confirmação ou o aviso do topo. */
+	private float snowAlpha() {
+		if (!seasonalActive() || modal != null || callScreenVisible() || welcomeOpen) {
+			return 0f;
+		}
+		return (1f - Ui.clamp01(openApp >= 0 ? appOpen.f() : 0f)) * (1f - Ui.clamp01(banner.f()));
+	}
+
 	public PhoneOS() {
 		for (int i = 0; i < press.length; i++) {
 			press[i] = Spring.bouncy(0);
@@ -223,6 +404,10 @@ public final class PhoneOS {
 	// ------------------------------------------------------------------ estado
 
 	/** Acordado = jogador levantou o celular para usar. Dormindo = tela de bloqueio. */
+	boolean isAwake() {
+		return awake;
+	}
+
 	public void setAwake(boolean awake) {
 		if (this.awake == awake) {
 			return;
@@ -235,7 +420,70 @@ public final class PhoneOS {
 		} else if (content() != null) {
 			content().resumed(this);
 		}
+		if (awake && welcomeEnabled && !settings.welcomeDone() && !welcomeOpen) {
+			showWelcome();
+		}
 		dirty = true;
+	}
+
+	// ------------------------------------------------------------------ assistente de boas-vindas (1.5)
+
+	/** O jogo liga o assistente na primeira puxada (com o handyphone.json já lido). */
+	public void setWelcomeEnabled(boolean enabled) {
+		welcomeEnabled = enabled;
+	}
+
+	boolean welcomeVisible() {
+		return welcomeOpen;
+	}
+
+	/** Abre o assistente do começo (primeira puxada, ou Ajustes > Rever introdução). */
+	void showWelcome() {
+		welcome.reset();
+		welcomeOpen = true;
+		releasePointer();
+		dirty = true;
+	}
+
+	/** Terminou ou pulou: não aparece de novo. */
+	void finishWelcome() {
+		shortcutKeys().cancelCapture();
+		welcomeOpen = false;
+		changeSettings(s -> s.setWelcomeDone(true));
+		playSound(PhoneSound.APP_CLOSE);
+		dirty = true;
+	}
+
+	/**
+	 * Papel de parede escolhido no assistente. "Padrão" deixa o "nunca escolheu" (o Natal automático continua valendo nos próximos
+	 * dezembros); em dezembro, com o de Natal à vista, "Padrão" é uma recusa clara do de Natal e fica o do tema.
+	 */
+	void welcomeWallpaper(String id) {
+		if (Wallpapers.THEME.equals(id)) {
+			setWallpaper(seasonalActive() ? Wallpapers.THEME : Wallpapers.AUTO);
+		} else {
+			setWallpaper(id);
+		}
+	}
+
+	/** Espaço livre no alto e embaixo da tela para o assistente (a ilha do Moderno, a barra de início). */
+	float welcomeTopInset() {
+		return "modern".equals(theme.id()) ? 26f : 4f;
+	}
+
+	float welcomeBottomInset() {
+		return "modern".equals(theme.id()) ? 12f : 2f;
+	}
+
+	private void drawWelcome(Graphics2D g) {
+		if (!welcomeOpen) {
+			return;
+		}
+		float[] screen = theme.screen();
+		Shape oldClip = g.getClip();
+		g.clip(new Rectangle2D.Float(screen[0], screen[1], screen[2], screen[3]));
+		welcome.render(g, this, screen[0], screen[1], screen[2], screen[3], accentOr(theme.accent()));
+		g.setClip(oldClip);
 	}
 
 	public boolean isAppOpen() {
@@ -275,6 +523,12 @@ public final class PhoneOS {
 			playSound(PhoneSound.APP_CLOSE);
 			return true;
 		}
+		if (welcomeOpen) {
+			welcome.back(this);
+			playSound(PhoneSound.APP_CLOSE);
+			dirty = true;
+			return true;
+		}
 		if (!isAppOpen()) {
 			return false;
 		}
@@ -302,6 +556,7 @@ public final class PhoneOS {
 				// Destaque da roda: o app recomeça do jeito de sempre e a tela inicial volta para o ícone dele.
 				homeFocus = "icon:" + i;
 				focusTrail.removeIf(e -> e.getKey() == content);
+				seenApp(appId);
 				if (content != null) {
 					content.opened(this);
 				}
@@ -311,6 +566,205 @@ public final class PhoneOS {
 				dirty = true;
 			}
 		}
+	}
+
+	// ------------------------------------------------------------------ bolinhas de notificação na tela do jogo (1.5)
+
+	/** O que o HUD mostra; pode ser lido a qualquer momento, sem a trava. */
+	public PhoneData.Badges badges() {
+		PhoneData.Badges b = badges;
+		if (!settings.hudIcons()) {
+			return PhoneData.Badges.NONE;
+		}
+		// Só os tipos escolhidos em Ajustes > Notificações (os outros continuam contando, para voltarem certos ao religar).
+		boolean all = true;
+		for (int type = 0; type < 4; type++) {
+			all &= settings.hudShows(type);
+		}
+		if (all) {
+			return b;
+		}
+		List<Integer> order = b.order().stream().filter(settings::hudShows).toList();
+		return new PhoneData.Badges(settings.hudShows(0) ? b.messages() : 0, settings.hudShows(1) ? b.missed() : 0,
+			settings.hudShows(2) ? b.live() : 0, settings.hudShows(3) ? b.feed() : 0, order);
+	}
+
+	/** Refaz os contadores (barato: soma das não lidas e uma passada nos recentes). Chamado a cada mudança e a cada passo. */
+	private void publishBadges() {
+		long seen = settings.callsSeenAt();
+		int missed = 0;
+		for (PhoneData.CallLogEntry e : data.callLog) {
+			if (!e.outgoing() && !e.answered() && e.time() > seen) {
+				missed++;
+			}
+		}
+		int[] counts = {data.unreadTotal() + data.invites.size(), missed, liveUnseen.size(), feedUnseen};
+		PhoneData.Badges old = badges;
+		boolean changed = false;
+		for (int type = counts.length - 1; type >= 0; type--) {
+			// De trás para frente: se várias crescem juntas (a lista inteira ao entrar), a de mensagens fica na frente.
+			if (counts[type] > old.count(type)) {
+				badgeOrder.remove(Integer.valueOf(type));
+				badgeOrder.add(0, type);
+				changed = true;
+			}
+		}
+		changed |= badgeOrder.removeIf(type -> counts[type] <= 0);
+		if (changed || counts[0] != old.messages() || counts[1] != old.missed() || counts[2] != old.live() || counts[3] != old.feed()) {
+			badges = new PhoneData.Badges(counts[0], counts[1], counts[2], counts[3], List.copyOf(badgeOrder));
+		}
+	}
+
+	// ------------------------------------------------------------------ fotos de perfil (1.5)
+
+	/** O servidor tem fotos de perfil (mandou o "olá" ao entrar). */
+	private boolean avatarsAvailable;
+
+	private record AvatarEntry(BufferedImage image, double askedAt, boolean answered) {
+	}
+
+	/** Fotos de perfil já pedidas ("tipo:chave"), as usadas há mais tempo saem primeiro. */
+	private final java.util.LinkedHashMap<String, AvatarEntry> avatarCache = new java.util.LinkedHashMap<>(64, 0.75f, true);
+	private static final int MAX_AVATARS = 200;
+	/** Lado máximo aceito de uma foto de perfil vinda do servidor (ele manda 160 px). */
+	private static final int MAX_AVATAR_PX = 256;
+	/** Pedidos de foto neste segundo (uma lista cheia de contatos não manda dezenas de pedidos de uma vez). */
+	private int avatarAsks;
+	private long avatarAskSecond;
+
+	boolean avatarsAvailable() {
+		return avatarsAvailable;
+	}
+
+	/** A foto de perfil da chave, ou null (sem foto, ainda não chegou, ou o servidor não tem). Pede ao servidor na primeira vez. */
+	BufferedImage avatarImage(int kind, String key) {
+		if (!avatarsAvailable || key == null || key.isEmpty()) {
+			return null;
+		}
+		String k = kind + ":" + key;
+		AvatarEntry e = avatarCache.get(k);
+		if (e == null || !e.answered() && time - e.askedAt() > 10) {
+			long second = System.currentTimeMillis() / 1000;
+			if (second != avatarAskSecond) {
+				avatarAskSecond = second;
+				avatarAsks = 0;
+			}
+			if (avatarAsks < 12) {
+				avatarAsks++;
+				backend.avatarGet(kind, key);
+				avatarCache.put(k, new AvatarEntry(e == null ? null : e.image(), time, false));
+				while (avatarCache.size() > MAX_AVATARS) {
+					avatarCache.remove(avatarCache.keySet().iterator().next());
+				}
+			}
+			return e == null ? null : e.image();
+		}
+		return e.image();
+	}
+
+	/** Chegou uma foto (ou "sem foto", ou "mudou", ou o olá do servidor). */
+	public void applyAvatar(int kind, String key, int version, BufferedImage image) {
+		if (kind == dev.migzu.handyphone.net.PhonePayloads.AVATAR_HELLO) {
+			avatarsAvailable = true;
+			dirty = true;
+			return;
+		}
+		String k = kind + ":" + key;
+		if (version == dev.migzu.handyphone.net.PhonePayloads.AVATAR_STALE) {
+			avatarCache.remove(k);
+		} else {
+			// Só a resposta de um pedido que o celular fez (um servidor hostil não enche o cache com chaves que ninguém pediu), e só imagem
+			// pequena (o servidor manda 160 px; uma de 1024 px ocuparia 4 MB por chave).
+			AvatarEntry pending = avatarCache.get(k);
+			if (pending == null || pending.answered()) {
+				return;
+			}
+			if (image != null && (image.getWidth() > MAX_AVATAR_PX || image.getHeight() > MAX_AVATAR_PX)) {
+				image = null;
+			}
+			avatarCache.put(k, new AvatarEntry(version == 0 ? null : image, time, true));
+		}
+		dirty = true;
+	}
+
+	/** Esquece a foto (a própria acabou de mudar): no próximo desenho pede de novo. {@code key} null = a do próprio jogador. */
+	void forgetAvatar(int kind, String key) {
+		String own = kind == dev.migzu.handyphone.net.PhonePayloads.AVATAR_FEED ? data.feedMe : data.number;
+		avatarCache.remove(kind + ":" + (key != null ? key : own));
+	}
+
+	/** Abre a Galeria para escolher a foto de perfil (do celular, do scroll.in ou de um grupo) e volta ao app de onde veio. */
+	void startAvatarPick(int kind, long target) {
+		String origin = openAppId();
+		data.feedEligible = null;
+		backend.avatarEligible();
+		launch("gallery");
+		gallery.startAvatarPick(kind, target, origin);
+	}
+
+	// ------------------------------------------------------------------ grupos (1.5)
+
+	/** O servidor mandou os convites pendentes (também o sinal de que ele sabe convidar). Avisa dos novos. */
+	public void applyGroupInvites(List<PhoneData.Invite> list) {
+		boolean first = !data.groupsV2;
+		data.groupsV2 = true;
+		if (!first) {
+			for (PhoneData.Invite fresh : list) {
+				boolean known = data.invites.stream().anyMatch(i -> i.conversation() == fresh.conversation());
+				if (!known) {
+					notificationBanner(fresh.title(), Lang.t("handyphone.banner.group_invite", data.displayName(fresh.inviter())), "messages");
+					playSound(PhoneSound.NOTIFICATION_GROUP);
+				}
+			}
+		}
+		data.invites.clear();
+		data.invites.addAll(list);
+		publishBadges();
+		dirty = true;
+	}
+
+	public void applyGroupInfo(PhoneData.GroupInfo info) {
+		data.groupInfo = info;
+		dirty = true;
+	}
+
+	/** A aba Atividade do scroll.in foi vista: zera a bolinha e o selo do ícone (como ler as mensagens). */
+	void seenFeedActivity() {
+		if (feedUnseen != 0) {
+			feedUnseen = 0;
+			publishBadges();
+			dirty = true;
+		}
+	}
+
+	/** Contagem crua (sem as chaves do HUD), para o selo dos ícones na tela inicial. */
+	int iconBadge(String appId) {
+		PhoneData.Badges b = badges;
+		return switch (appId) {
+			case "messages" -> b.messages();
+			case "phone" -> b.missed();
+			case "map" -> b.live();
+			case "feed" -> b.feed();
+			default -> 0;
+		};
+	}
+
+	/** Abrir o app zera a bolinha dele (as mensagens zeram ao serem lidas, conversa por conversa; o scroll.in, ao ver a Atividade). */
+	private void seenApp(String appId) {
+		switch (appId) {
+			case "phone" -> {
+				long newest = System.currentTimeMillis();
+				for (PhoneData.CallLogEntry e : data.callLog) {
+					newest = Math.max(newest, e.time());
+				}
+				long at = newest;
+				changeSettings(s -> s.setCallsSeenAt(at));
+			}
+			case "map" -> liveUnseen.clear();
+			default -> {
+			}
+		}
+		publishBadges();
 	}
 
 	/** Vai para a conversa individual com um número (o servidor cria se ainda não existir). */
@@ -484,6 +938,20 @@ public final class PhoneOS {
 		settings.setSoundTheme(themes.stream().anyMatch(t -> t.id().equals(s.soundTheme())) ? s.soundTheme() : "");
 		settings.setNotifyBanner(s.notifyBanner());
 		settings.setNotifySound(s.notifySound());
+		settings.setWallpaper(s.wallpaper());
+		settings.setSeasonal(s.seasonal());
+		settings.setWelcomeDone(s.welcomeDone());
+		settings.setHudIcons(s.hudIcons());
+		for (int type = 0; type < 4; type++) {
+			settings.setHudShows(type, s.hudShows(type));
+		}
+		settings.setCallsSeenAt(s.callsSeenAt());
+		// Estes não eram lidos do arquivo (desde a 1.3 voltavam ao padrão ao abrir o jogo).
+		settings.setShowToOthers(s.showToOthers());
+		settings.setLocalCopies(s.localCopies());
+		settings.setLocalPhotosMb(s.localPhotosMb());
+		settings.setCameraGrid(s.cameraGrid());
+		settings.setCameraTimer(s.cameraTimer());
 		dirty = true;
 	}
 
@@ -577,6 +1045,20 @@ public final class PhoneOS {
 		return r == null ? null : new float[] {r[0] + r[2] / 2f, r[1] + r[3] / 2f};
 	}
 
+	/** Centro da primeira área clicável do app aberto cuja chave começa com {@code prefix}, ou null. Para os testes. */
+	public float[] firstAreaCenter(String prefix) {
+		AppContent c = content();
+		if (c == null) {
+			return null;
+		}
+		for (String key : c.focusTargets().keySet()) {
+			if (key.startsWith(prefix)) {
+				return areaCenter(key);
+			}
+		}
+		return null;
+	}
+
 	public void step(double dt) {
 		time += dt;
 		stepScroll(dt);
@@ -615,8 +1097,12 @@ public final class PhoneOS {
 		if (time - flashAt < SHOT_ANIMATION + 0.05) {
 			dirty = true;
 		}
+		publishBadges();
 		stepCountdown();
+		stepRecording();
+		stepClip();
 		stepExport();
+		stepWallpaper();
 		expireCall();
 		PhoneData.Call call = data.call;
 		if (awake && call.state != PhoneData.CALL_NONE) {
@@ -642,10 +1128,23 @@ public final class PhoneOS {
 		long minute = System.currentTimeMillis() / 60_000L;
 		if (minute != lastClockMinute) {
 			lastClockMinute = minute;
+			boolean dec = Season.christmasNow();
+			if (dec != christmas) {
+				christmas = dec;
+				dirty = true;
+			}
 			String clock = LocalDateTime.now().format(timeFormat());
 			if (!clock.equals(lastClock)) {
 				lastClock = clock;
 				dirty = true;
+			}
+		}
+		// Neve: um quadro novo a cada 1/SNOW_FPS s, só com a tela inicial ou de bloqueio à vista (com um app aberto, nada muda).
+		if (awake && snowAlpha() > 0.01f) {
+			long frame = (long) (time * SNOW_FPS);
+			if (frame != snowFrame) {
+				snowFrame = frame;
+				snowDirty = true;
 			}
 		}
 		// O cursor de texto pisca: redesenha quando ele muda.
@@ -673,8 +1172,11 @@ public final class PhoneOS {
 
 	/** Verdadeiro se a imagem precisa ser redesenhada; zera a marca de "sujo". */
 	public boolean consumeDirty() {
-		boolean d = dirty || isAnimating();
+		boolean full = dirty || isAnimating();
+		snowBaseStale |= full;
+		boolean d = full || snowDirty;
 		dirty = false;
+		snowDirty = false;
 		return d;
 	}
 
@@ -686,6 +1188,26 @@ public final class PhoneOS {
 
 	/** Esquece tudo (ao sair do servidor). */
 	public void clearData() {
+		liveUnseen.clear();
+		data.clipsEnabled = false;
+		data.clipGifs = false;
+		data.clipMaxSeconds = 0;
+		data.clipUsedBytes = data.clipQuotaBytes = 0;
+		data.clips.clear();
+		data.clipMeta.clear();
+		data.lastClips.clear();
+		cameraVideo = false;
+		closeClip();
+		clipFiles.clear();
+		feedUnseen = 0;
+		data.feedActivity.clear();
+		data.invites.clear();
+		data.groupsV2 = false;
+		data.groupInfo = null;
+		avatarsAvailable = false;
+		avatarCache.clear();
+		badgeOrder.clear();
+		badges = PhoneData.Badges.NONE;
 		data.number = "";
 		data.contacts.clear();
 		data.conversations.clear();
@@ -711,6 +1233,11 @@ public final class PhoneOS {
 		watchSent = false;
 		liveReceived = false;
 		uploadsInFlight = 0;
+		// Clipes (revisão da 1.6): saindo do servidor no meio de um envio, a resposta nunca chega; sem zerar, a Câmera ficava "salvando"
+		// em qualquer servidor até reabrir o jogo. Uma gravação ou um GIF ainda em preparo termina sem efeito (o contador não fica negativo).
+		clipUploadsInFlight = 0;
+		clipJobs = 0;
+		clipRetryAt = -1;
 		pendingImports.clear();
 		modal = null;
 		pressedModal = false;
@@ -732,6 +1259,14 @@ public final class PhoneOS {
 	 * cada conversa são mantidas.
 	 */
 	public void applySync(String number, Map<String, String> contactNames, List<PhoneData.Conversation> list) {
+		try {
+			applySyncInner(number, contactNames, list);
+		} finally {
+			publishBadges();
+		}
+	}
+
+	private void applySyncInner(String number, Map<String, String> contactNames, List<PhoneData.Conversation> list) {
 		data.number = number;
 		data.contacts.clear();
 		data.contacts.putAll(contactNames);
@@ -755,6 +1290,14 @@ public final class PhoneOS {
 	 * celular já tinha dela são mantidas.
 	 */
 	public void applyConversation(PhoneData.Conversation fresh) {
+		try {
+			applyConversationInner(fresh);
+		} finally {
+			publishBadges();
+		}
+	}
+
+	private void applyConversationInner(PhoneData.Conversation fresh) {
 		PhoneData.Conversation old = data.conversation(fresh.id);
 		if (old != null) {
 			fresh.historyLoaded = old.historyLoaded;
@@ -817,6 +1360,14 @@ public final class PhoneOS {
 	 * @return true se chegou mensagem nova de outra pessoa sem a conversa estar à vista (vale um toque de aviso)
 	 */
 	public boolean applyMessages(long conversation, boolean history, boolean focus, List<PhoneData.Message> incoming) {
+		try {
+			return applyMessagesInner(conversation, history, focus, incoming);
+		} finally {
+			publishBadges();
+		}
+	}
+
+	private boolean applyMessagesInner(long conversation, boolean history, boolean focus, List<PhoneData.Message> incoming) {
 		PhoneData.Conversation c = data.conversation(conversation);
 		if (c == null) {
 			return false;
@@ -860,7 +1411,7 @@ public final class PhoneOS {
 			playSound(PhoneSound.MESSAGE_RECEIVED);
 			return false;
 		}
-		notify(data.titleOf(c), (c.group ? data.displayName(newest.sender()) + ": " : "") + newest.preview(), conversation);
+		notify(data.titleOf(c), (c.group ? data.displayName(newest.sender()) + ": " : "") + newest.preview(data.clip(newest.photo()) != null), conversation);
 		return true;
 	}
 
@@ -1031,8 +1582,17 @@ public final class PhoneOS {
 			}
 		}
 		liveReceived = true;
+		java.util.Set<String> now = new java.util.HashSet<>();
+		for (PhoneData.Live fresh : entries) {
+			now.add(fresh.number());
+			if (data.liveOf(fresh.number()) == null && !(awake && "map".equals(openAppId()))) {
+				liveUnseen.add(fresh.number());
+			}
+		}
+		liveUnseen.retainAll(now);
 		data.live.clear();
 		data.live.addAll(entries);
+		publishBadges();
 		PhoneData.Route route = data.route;
 		if (route != null && route.contact != null) {
 			PhoneData.Live l = data.liveOf(route.contact);
@@ -1311,6 +1871,10 @@ public final class PhoneOS {
 	 * Confere antes se dá para tirar a foto, para não contar à toa.
 	 */
 	void shutterPressed() {
+		if (recording()) {
+			stopRecording();
+			return;
+		}
 		if (countdownEnd >= 0) {
 			countdownEnd = -1;
 			dirty = true;
@@ -1319,10 +1883,14 @@ public final class PhoneOS {
 		}
 		int seconds = settings.cameraTimer();
 		if (seconds <= 0) {
-			takePhoto();
+			if (cameraVideo) {
+				startRecording();
+			} else {
+				takePhoto();
+			}
 			return;
 		}
-		if (!canAddPhoto(false, 2)) {
+		if (cameraVideo ? !canRecordClip() : !canAddPhoto(false, 2)) {
 			return;
 		}
 		countdownEnd = time + seconds;
@@ -1359,7 +1927,11 @@ public final class PhoneOS {
 		dirty = true;
 		if (time >= countdownEnd) {
 			countdownEnd = -1;
-			takePhoto();
+			if (cameraVideo) {
+				startRecording();
+			} else {
+				takePhoto();
+			}
 			return;
 		}
 		int left = cameraCountdown();
@@ -1367,6 +1939,334 @@ public final class PhoneOS {
 			countdownBeeped = left;
 			playSound(left == 1 ? PhoneSound.CAMERA_TIMER_LAST : PhoneSound.CAMERA_TIMER);
 		}
+	}
+
+	// ------------------------------------------------------------------ vídeo (1.6)
+
+	/** A Câmera está no modo Vídeo (só se o servidor aceita clipes). */
+	boolean cameraVideo;
+	/** Começo da gravação (em {@link #time}), ou negativo sem gravação. */
+	private double recordingSince = -1;
+	/** Clipes sendo montados (som) ou enviados, esperando a resposta do servidor. */
+	private int clipJobs, clipUploadsInFlight;
+
+	/** Ao abrir a Câmera: o modo Vídeo continua se ainda está disponível, e o visor fica na proporção certa. */
+	void refreshCameraMode() {
+		if (cameraVideo && !videoAvailable()) {
+			cameraVideo = false;
+		}
+		camera.setPreviewVideo(cameraVideo);
+	}
+
+	/** O modo Vídeo existe neste servidor? */
+	boolean videoAvailable() {
+		return data.clipsEnabled && data.clipMaxSeconds > 0 && camera.canRecord() && !localOnly && !data.number.isEmpty();
+	}
+
+	/** Gravando agora? */
+	public boolean recording() {
+		return recordingSince >= 0;
+	}
+
+	/** Segundos gravados até agora (0 sem gravação). */
+	double recordingSeconds() {
+		return recordingSince < 0 ? 0 : Math.max(0, time - recordingSince);
+	}
+
+	/** Há clipe sendo montado ou enviado. */
+	public boolean clipsBusy() {
+		return clipJobs > 0 || clipUploadsInFlight > 0;
+	}
+
+	/** Troca entre Foto e Vídeo (não durante a gravação nem a contagem). */
+	void setCameraVideo(boolean video) {
+		if (recording() || countdownEnd >= 0 || video == cameraVideo || video && !videoAvailable()) {
+			return;
+		}
+		cameraVideo = video;
+		camera.setPreviewVideo(video);
+		dirty = true;
+	}
+
+	/** Dá para começar um clipe agora? Avisa o jogador se não dá. */
+	private boolean canRecordClip() {
+		if (!videoAvailable()) {
+			photoNotice(Lang.t("handyphone.clip.off"), true);
+			return false;
+		}
+		if (clipsBusy()) {
+			photoNotice(Lang.t("handyphone.clip.wait"), true);
+			return false;
+		}
+		if (data.clipQuotaBytes > 0 && data.clipUsedBytes >= data.clipQuotaBytes) {
+			photoNotice(Lang.t("handyphone.clip.gallery_full"), true);
+			return false;
+		}
+		return true;
+	}
+
+	/** Começa a gravar (o disparador no modo Vídeo, depois da contagem se houver). */
+	void startRecording() {
+		if (recording() || !canRecordClip()) {
+			return;
+		}
+		recordingSince = time;
+		camera.startRecording();
+		playSound(PhoneSound.CAMERA_TIMER_LAST);
+		dirty = true;
+	}
+
+	/** Para de gravar e manda o clipe (o som é montado numa thread do jogo; o envio é em partes, como as fotos). */
+	void stopRecording() {
+		if (!recording()) {
+			return;
+		}
+		recordingSince = -1;
+		clipJobs++;
+		playSound(PhoneSound.CAMERA_SHUTTER);
+		dirty = true;
+		camera.stopRecording(clip -> {
+			synchronized (this) {
+				clipJobs = Math.max(0, clipJobs - 1);
+				if (clip == null) {
+					photoNotice(Lang.t("handyphone.clip.failed"), true);
+				} else if (backend.uploadClip(clip, false)) {
+					clipUploadsInFlight++;
+				} else {
+					photoNotice(Lang.t("handyphone.no_signal"), true);
+				}
+				dirty = true;
+			}
+		});
+	}
+
+	/** A cada passo: o limite de tempo do servidor e o de bytes param a gravação; sair da Câmera ou guardar o celular também. */
+	private void stepRecording() {
+		if (!recording()) {
+			return;
+		}
+		dirty = true;
+		boolean leaving = !awake || !"camera".equals(openAppId()) || modal != null
+			|| (data.call.state != PhoneData.CALL_NONE && !data.call.minimized);
+		if (leaving || recordingSeconds() >= data.clipMaxSeconds || camera.recordingFull()) {
+			stopRecording();
+		}
+	}
+
+	// ------------------------------------------------------------------ assistir clipes (1.6 C)
+
+	/** O som dos clipes (do lado do jogo); sem jogo, nenhum. */
+	private ClipAudio clipAudio = ClipAudio.NONE;
+	/** O clipe aberto agora (só um de cada vez). */
+	private ClipPlayer clipPlayer;
+	/** Os últimos clipes baixados (até 3, ~2 MB cada): reabrir não baixa de novo. */
+	private final java.util.LinkedHashMap<Long, byte[]> clipFiles = new java.util.LinkedHashMap<>(4, 0.75f, true) {
+		@Override
+		protected boolean removeEldestEntry(java.util.Map.Entry<Long, byte[]> eldest) {
+			return size() > 3;
+		}
+	};
+	/** Pedido repetido depois de um "tente depois" do servidor (em {@link #time}), ou negativo. */
+	private double clipRetryAt = -1;
+
+	public void setClipAudio(ClipAudio audio) {
+		this.clipAudio = audio == null ? ClipAudio.NONE : audio;
+	}
+
+	/** Abre um clipe (fecha o que estava aberto): baixa se ainda não está na memória e começa a tocar quando chega. */
+	ClipPlayer openClip(long id) {
+		closeClip();
+		ClipPlayer player = new ClipPlayer(id);
+		clipPlayer = player;
+		byte[] cached = clipFiles.get(id);
+		if (cached != null) {
+			loadClip(player, cached);
+		} else {
+			backend.requestClip(id);
+		}
+		dirty = true;
+		return player;
+	}
+
+	void closeClip() {
+		if (clipPlayer != null) {
+			clipPlayer.close(clipAudio);
+			clipPlayer = null;
+			clipRetryAt = -1;
+			dirty = true;
+		}
+	}
+
+	ClipPlayer clipPlayer() {
+		return clipPlayer;
+	}
+
+	ClipAudio clipAudio() {
+		return clipAudio;
+	}
+
+	private void loadClip(ClipPlayer player, byte[] bytes) {
+		try {
+			player.load(bytes, dev.migzu.handyphone.clip.ClipValidator.validate(bytes));
+			player.play(this, clipAudio);
+		} catch (dev.migzu.handyphone.clip.ClipValidator.ClipException e) {
+			player.fail();
+		}
+	}
+
+	/** O arquivo inteiro de um clipe chegou (o lado do jogo junta as partes; aqui ele é conferido antes de tocar). */
+	public void applyClipData(long id, byte[] bytes) {
+		clipFiles.put(id, bytes);
+		if (clipPlayer != null && clipPlayer.id == id && clipPlayer.state() == ClipPlayer.State.LOADING) {
+			loadClip(clipPlayer, bytes);
+		}
+		dirty = true;
+	}
+
+	/** O servidor não mandou o clipe: não existe para este jogador ({@code retry} falso) ou "tente daqui a pouco" (pediu demais). */
+	public void applyClipUnavailable(long id, boolean retry) {
+		if (clipPlayer != null && clipPlayer.id == id && clipPlayer.state() == ClipPlayer.State.LOADING) {
+			if (retry) {
+				clipRetryAt = time + 2;
+			} else {
+				clipPlayer.fail();
+			}
+		}
+		dirty = true;
+	}
+
+	private void stepClip() {
+		ClipPlayer player = clipPlayer;
+		if (player == null) {
+			return;
+		}
+		// Guardar o celular ou sair do app fecha o clipe (o som para junto).
+		String app = openAppId();
+		if (!awake || !"gallery".equals(app) && !"messages".equals(app) && !"feed".equals(app)) {
+			closeClip();
+			return;
+		}
+		if (clipRetryAt >= 0 && time >= clipRetryAt) {
+			clipRetryAt = -1;
+			backend.requestClip(player.id);
+		}
+		VideoSurface glass = videoSurface;
+		if (player.update(this, clipAudio, glass != null && glass.clipId() == player.id)) {
+			dirty = true;
+		}
+	}
+
+	// ------------------------------------------------------------------ vídeo no vidro (1.6 C)
+
+	/**
+	 * Onde o clipe aparece no último desenho da tela, quando ele sai pelo vidro: o jogo desenha o quadro numa textura própria, por baixo
+	 * da tela, e a imagem da tela tem um furo transparente ali (o que o app desenha por cima do vídeo, como o botão de tocar, a barrinha e
+	 * o tempo, e o que cobre o vídeo, como o cabeçalho de uma lista, continuam na imagem). Assim o PhoneOS não é redesenhado a cada quadro
+	 * do clipe. Coordenadas da face (pontos); {@code u0..v1} = o recorte do quadro (cobrir, como {@link AppContent#drawCover}).
+	 *
+	 * @param frames o quadro da vez (lido a qualquer hora, de qualquer thread; null = ainda nenhum)
+	 */
+	public record VideoSurface(long clipId, float x, float y, float w, float h, float u0, float v0, float u1, float v1,
+		java.util.function.Supplier<BufferedImage> frames) {
+	}
+
+	/** O jogo desenha o vídeo no vidro (só o {@code PhoneDisplay} liga; sem jogo, nos testes e na gravação das cenas, o quadro vai na imagem). */
+	private boolean videoOnGlass;
+	/** Resultado do último desenho (lido logo depois dele, com a trava). */
+	private VideoSurface videoSurface;
+	private float renderScale = 1f;
+
+	public void setVideoOnGlass(boolean on) {
+		videoOnGlass = on;
+		dirty = true;
+	}
+
+	/** Onde o vídeo ficou no último desenho, ou null (o quadro saiu na imagem ou não há clipe à vista). Chamado com a trava, logo depois de {@link #render}. */
+	public VideoSurface videoSurface() {
+		return videoSurface;
+	}
+
+	/**
+	 * Abre o furo do vídeo (em vez de desenhar o quadro), se dá: vídeo no vidro ligado, um quadro já decodificado, e o desenho sem
+	 * transparência nem escala (no meio da animação de abrir ou fechar um app o quadro vai na imagem, como antes). Um clipe por tela.
+	 *
+	 * @return true se abriu o furo (o chamador não desenha o quadro)
+	 */
+	boolean videoHole(Graphics2D g, ClipPlayer player, BufferedImage frame, float x, float y, float w, float h, float arc) {
+		if (!videoOnGlass || frame == null || videoSurface != null) {
+			return false;
+		}
+		java.awt.geom.AffineTransform t = g.getTransform();
+		if (t.getShearX() != 0 || t.getShearY() != 0 || Math.abs(t.getScaleX() - renderScale) > 1e-4 || Math.abs(t.getScaleY() - renderScale) > 1e-4) {
+			return false;
+		}
+		if (!(g.getComposite() instanceof AlphaComposite ac) || ac.getRule() != AlphaComposite.SRC_OVER || ac.getAlpha() < 1f) {
+			return false;
+		}
+		Composite old = g.getComposite();
+		g.setComposite(AlphaComposite.Clear);
+		g.fill(new RoundRectangle2D.Float(x, y, w, h, arc, arc));
+		g.setComposite(old);
+		float iw = frame.getWidth(), ih = frame.getHeight();
+		float scale = Math.max(w / iw, h / ih);
+		float sw = w / scale / iw, sh = h / scale / ih;
+		float u0 = (1 - sw) / 2f, v0 = (1 - sh) / 2f;
+		float fx = x + (float) (t.getTranslateX() / renderScale), fy = y + (float) (t.getTranslateY() / renderScale);
+		videoSurface = new VideoSurface(player.id, fx, fy, w, h, u0, v0, u0 + sw, v0 + sh, player::frame);
+		return true;
+	}
+
+	/** O clipe aberto (para os testes): estado, posição e se já há quadro. */
+	public String clipPlayerState() {
+		ClipPlayer p = clipPlayer;
+		return p == null ? "NONE" : p.state() + "@" + p.positionMs() + (p.frame() != null ? "+frame" : "");
+	}
+
+	/** O servidor avisou em quais conversas a última mensagem é um clipe (conversa -> número da mensagem). */
+	public void applyLastClips(Map<Long, Integer> clips) {
+		if (data.lastClips.size() > 1000) {
+			data.lastClips.clear();
+		}
+		data.lastClips.putAll(clips);
+		dirty = true;
+	}
+
+	/** O servidor avisou que estes ids (em mensagens ou publicações) são clipes de vídeo. */
+	public void applyClipMeta(List<PhoneData.GalleryClip> clips) {
+		for (PhoneData.GalleryClip c : clips) {
+			data.clipMeta.put(c.id(), c);
+		}
+		dirty = true;
+	}
+
+	/** O servidor respondeu a um envio de clipe. */
+	public void applyClipUploadResult(boolean ok) {
+		clipUploadsInFlight = Math.max(0, clipUploadsInFlight - 1);
+		if (ok) {
+			photoNotice(Lang.t("handyphone.clip.saved"), false);
+		}
+		dirty = true;
+	}
+
+	/** As regras de clipes do servidor e a lista (pacote {@code clip_gallery}). */
+	public void applyClipGallery(List<PhoneData.GalleryClip> clips, long usedBytes, long quotaBytes, boolean enabled, int maxSeconds) {
+		applyClipGallery(clips, usedBytes, quotaBytes, enabled, maxSeconds, false);
+	}
+
+	/** @param gifs o servidor aceita GIF animado do computador como clipe */
+	public void applyClipGallery(List<PhoneData.GalleryClip> clips, long usedBytes, long quotaBytes, boolean enabled, int maxSeconds, boolean gifs) {
+		data.clipGifs = gifs;
+		data.clips.clear();
+		data.clips.addAll(clips);
+		data.clipUsedBytes = usedBytes;
+		data.clipQuotaBytes = quotaBytes;
+		data.clipsEnabled = enabled;
+		data.clipMaxSeconds = maxSeconds;
+		if (!videoAvailable() && cameraVideo && !recording()) {
+			cameraVideo = false;
+			camera.setPreviewVideo(false);
+		}
+		dirty = true;
 	}
 
 	/** Dispara a câmera: captura o mundo (sem a interface e sem o celular), reduz, comprime e envia. */
@@ -1399,6 +2299,24 @@ public final class PhoneOS {
 	 * (PNG, JPEG, BMP, primeiro quadro de GIF); sai um formato só.
 	 */
 	public void importFiles(List<Path> files) {
+		// GIF (1.6 D): com clipes e GIFs no servidor, vai pela porta dos clipes (um GIF parado volta para a de fotos depois de lido).
+		if (gifsWelcome()) {
+			List<Path> rest = new ArrayList<>();
+			for (Path file : files) {
+				if (GifClip.isGif(file)) {
+					String name = file.getFileName() != null ? file.getFileName().toString() : Lang.t("handyphone.photo.file");
+					importGif(() -> {
+						if (Files.size(file) > PhotoCodec.MAX_IMPORT_FILE_BYTES) {
+							throw new IOException("too big");
+						}
+						return Files.readAllBytes(file);
+					}, name);
+				} else {
+					rest.add(file);
+				}
+			}
+			files = rest;
+		}
 		if (files.isEmpty() || !canAddPhoto(true, MAX_PENDING_PHOTOS)) {
 			return;
 		}
@@ -1426,12 +2344,96 @@ public final class PhoneOS {
 
 	/** Imagem vinda da área de transferência (bytes de PNG, BMP, etc.). */
 	public void importBytes(byte[] fileBytes, String label) {
+		if (gifsWelcome() && GifClip.isGif(fileBytes)) {
+			importGif(() -> fileBytes, label);
+			return;
+		}
 		if (!canAddPhoto(true, MAX_PENDING_PHOTOS)) {
 			return;
 		}
 		photoJobs++;
 		IMAGE_WORK.execute(() -> decodeThenSubmit(fileBytes, label));
 		dirty = true;
+	}
+
+	/** O servidor aceita GIF animado como clipe (clipes ligados, GIFs permitidos, com o mod e com conta). */
+	private boolean gifsWelcome() {
+		return data.clipsEnabled && data.clipGifs && data.clipMaxSeconds > 0 && !localOnly && !data.number.isEmpty();
+	}
+
+	@FunctionalInterface
+	private interface GifSource {
+		byte[] read() throws IOException;
+	}
+
+	/**
+	 * Um GIF do computador: lido e convertido em clipe na thread de imagens (fora da trava), e depois a confirmação, como as fotos. Um
+	 * por vez (cada um pode ter 4 MB). Um GIF de um quadro só segue como foto, pelas regras de foto.
+	 */
+	private void importGif(GifSource source, String label) {
+		if (clipsBusy() || pendingGif()) {
+			photoNotice(Lang.t("handyphone.clip.wait"), true);
+			return;
+		}
+		if (data.clipQuotaBytes > 0 && data.clipUsedBytes >= data.clipQuotaBytes) {
+			photoNotice(Lang.t("handyphone.clip.gallery_full"), true);
+			return;
+		}
+		clipJobs++;
+		int maxMs = data.clipMaxSeconds * 1000;
+		dirty = true;
+		IMAGE_WORK.execute(() -> {
+			byte[] bytes;
+			try {
+				bytes = source.read();
+			} catch (IOException | RuntimeException | OutOfMemoryError e) {
+				gifFailed(label, "handyphone.photo.reason.unreadable_file");
+				return;
+			}
+			GifClip.Result result;
+			try {
+				result = GifClip.convert(bytes, maxMs);
+			} catch (GifClip.GifException e) {
+				gifFailed(label, e.key);
+				return;
+			}
+			if (result == null) {
+				// Um quadro só: é uma imagem parada, vai como foto.
+				synchronized (this) {
+					clipJobs = Math.max(0, clipJobs - 1);
+					dirty = true;
+					if (!canAddPhoto(true, MAX_PENDING_PHOTOS)) {
+						return;
+					}
+					photoJobs++;
+				}
+				decodeThenSubmit(bytes, label);
+				return;
+			}
+			synchronized (this) {
+				clipJobs = Math.max(0, clipJobs - 1);
+				pendingImports.add(new PendingImport(null, result.preview(), label, result));
+				showNextImport();
+				dirty = true;
+			}
+		});
+	}
+
+	private boolean pendingGif() {
+		for (PendingImport p : pendingImports) {
+			if (p.clip() != null) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void gifFailed(String label, String reasonKey) {
+		synchronized (this) {
+			clipJobs = Math.max(0, clipJobs - 1);
+			photoNotice(Lang.t("handyphone.photo.failed", label, Lang.t(reasonKey)), true);
+			dirty = true;
+		}
 	}
 
 	/** Roda na thread de imagens: decodifica (com as defesas do {@link PhotoCodec}) e segue para a codificação. */
@@ -1495,7 +2497,7 @@ public final class PhoneOS {
 			}
 			photoJobs--;
 			if (jpeg != null && fromComputer) {
-				pendingImports.add(new PendingImport(jpeg, previewOf(image), label));
+				pendingImports.add(new PendingImport(jpeg, previewOf(image), label, null));
 				showNextImport();
 			} else if (jpeg != null && backend.uploadPhoto(jpeg, fromComputer)) {
 				uploadsInFlight++;
@@ -1524,6 +2526,26 @@ public final class PhoneOS {
 	private void showNextImport() {
 		PendingImport next = pendingImports.peek();
 		if (next == null || modal != null) {
+			return;
+		}
+		if (next.clip() != null) {
+			GifClip.Result gif = next.clip();
+			String length = Lang.t("handyphone.time.seconds", Lang.decimal(Math.round(gif.durationMs() / 100.0) / 10.0));
+			String text = Lang.t(gif.cut() ? "handyphone.gif.confirm.text_cut" : "handyphone.gif.confirm.text", next.label(), length);
+			modal = new ConfirmDialog(Lang.t("handyphone.gif.confirm.title"), text, Lang.t("handyphone.photo.confirm.send"), false, next.preview(), () -> {
+				pendingImports.poll();
+				if (backend.uploadClip(gif.clip(), true)) {
+					clipUploadsInFlight++;
+				} else {
+					photoNotice(Lang.t("handyphone.photo.not_sent_signal"), true);
+				}
+				showNextImport();
+			}, () -> {
+				pendingImports.poll();
+				photoNotice(Lang.t("handyphone.photo.not_sent"), false);
+				showNextImport();
+			});
+			dirty = true;
 			return;
 		}
 		String text = Lang.t("handyphone.photo.confirm.text", next.label());
@@ -2067,6 +3089,9 @@ public final class PhoneOS {
 		if (callScreenVisible()) {
 			return callScreen;
 		}
+		if (welcomeOpen) {
+			return welcome;
+		}
 		return isAppOpen() ? content() : null;
 	}
 
@@ -2432,6 +3457,11 @@ public final class PhoneOS {
 			callScreen.pointerDown(x, y);
 			return;
 		}
+		if (welcomeOpen) {
+			pressedWelcome = true;
+			welcome.pointerDown(x, y);
+			return;
+		}
 		if (theme.backAt(this, x, y)) {
 			pressedHomeBar = true;
 			pressedPhysicalHome = theme.physicalHomeAt(x, y);
@@ -2477,6 +3507,14 @@ public final class PhoneOS {
 				callScreen.pointerUp(this, x, y);
 			} else {
 				callScreen.cancelPointer();
+			}
+			releasePointer();
+			return;
+		}
+		if (pressedWelcome && !pressedModal && !pressedBanner) {
+			pressedWelcome = false;
+			if (welcomeOpen) {
+				welcome.pointerUp(this, x, y);
 			}
 			releasePointer();
 			return;
@@ -2537,6 +3575,10 @@ public final class PhoneOS {
 		pressedHomeBar = false;
 		pressedBanner = false;
 		pressedModal = false;
+		if (pressedWelcome) {
+			pressedWelcome = false;
+			welcome.cancelPointer();
+		}
 		if (pressedCall) {
 			pressedCall = false;
 			callScreen.cancelPointer();
@@ -2556,13 +3598,13 @@ public final class PhoneOS {
 
 	/** Verdadeiro se há um campo de texto em uso: o jogo deve mandar as teclas para o celular. */
 	public boolean wantsKeyboard() {
-		AppContent content = awake && modal == null && !callScreenVisible() ? content() : null;
+		AppContent content = awake && modal == null && !callScreenVisible() && !welcomeOpen ? content() : null;
 		return content != null && content.wantsKeyboard();
 	}
 
 	public void typed(String text) {
 		AppContent content = content();
-		if (awake && content != null && modal == null && !callScreenVisible()) {
+		if (awake && content != null && modal == null && !callScreenVisible() && !welcomeOpen) {
 			content.typed(this, text);
 			dirty = true;
 		}
@@ -2570,16 +3612,27 @@ public final class PhoneOS {
 
 	public void key(Key key) {
 		AppContent content = content();
-		if (awake && content != null && modal == null && !callScreenVisible()) {
+		if (awake && content != null && modal == null && !callScreenVisible() && !welcomeOpen) {
 			content.key(this, key);
 			dirty = true;
 		}
 	}
 
+	/** Onde o cursor estava no último clique da roda (pontos da face; null = sem cursor, como no modo "na mão"). O zoom da foto mira nele. */
+	private float[] scrollAnchor;
+
+	public void setScrollAnchor(float[] point) {
+		scrollAnchor = point == null ? null : point.clone();
+	}
+
+	float[] scrollAnchor() {
+		return scrollAnchor;
+	}
+
 	/** Roda do mouse; positivo = para cima. Listas recebem o clique aos poucos (ver {@link #step}); degraus, de uma vez. */
 	public void scroll(float amount) {
 		AppContent content = content();
-		if (awake && content != null && modal == null && !callScreenVisible()) {
+		if (awake && content != null && modal == null && !callScreenVisible() && !welcomeOpen) {
 			scrollTickArmed = true;
 			if (content.smoothScroll()) {
 				if (pendingScrollTarget != content || Math.signum(pendingScroll) != Math.signum(amount)) {
@@ -2602,7 +3655,7 @@ public final class PhoneOS {
 			return;
 		}
 		AppContent content = content();
-		if (!awake || content == null || content != pendingScrollTarget || modal != null || callScreenVisible() || !content.smoothScroll()) {
+		if (!awake || content == null || content != pendingScrollTarget || modal != null || callScreenVisible() || welcomeOpen || !content.smoothScroll()) {
 			pendingScroll = 0f;
 			pendingScrollTarget = null;
 			return;
@@ -2757,6 +3810,15 @@ public final class PhoneOS {
 
 	/** Alguém curtiu ou comentou uma publicação do jogador: aviso discreto (respeita o "aviso no topo" dos Ajustes). */
 	public void applyFeedActivity(int kind, String name, long post) {
+		data.feedActivity.add(0, new PhoneData.FeedActivity(kind, name, post, System.currentTimeMillis()));
+		if (data.feedActivity.size() > PhoneData.MAX_FEED_ACTIVITY) {
+			data.feedActivity.subList(PhoneData.MAX_FEED_ACTIVITY, data.feedActivity.size()).clear();
+		}
+		boolean watching = awake && "feed".equals(openAppId()) && contents.get("feed") instanceof FeedApp f && f.showingActivity();
+		if (!watching) {
+			feedUnseen = Math.min(feedUnseen + 1, 999);
+			publishBadges();
+		}
 		if (kind == FEED_REPORT) {
 			// Para administradores: aviso do servidor, não notificação social (aparece mesmo com o aviso no topo desligado).
 			showBanner(Lang.t("handyphone.app.feed"), Lang.t("handyphone.feed.activity.report"), -1, "feed");
@@ -2940,6 +4002,11 @@ public final class PhoneOS {
 	public void applyCallLog(List<PhoneData.CallLogEntry> entries) {
 		data.callLog.clear();
 		data.callLog.addAll(entries);
+		if (settings.callsSeenAt() == 0) {
+			// Primeira vez com a bolinha: o histórico antigo não conta.
+			changeSettings(s -> s.setCallsSeenAt(System.currentTimeMillis()));
+		}
+		publishBadges();
 		dirty = true;
 	}
 
@@ -3058,6 +4125,44 @@ public final class PhoneOS {
 	 * para coordenadas lógicas; {@code pixelScale} é usado só para o cache do papel de parede.
 	 */
 	public void render(Graphics2D g, float pixelScale) {
+		float snow = snowAlpha();
+		if (snow <= 0.01f) {
+			snowBase = null;
+			renderFrame(g, pixelScale);
+			return;
+		}
+		// Neve: a tela sem a neve fica pronta numa imagem; um quadro só de neve cola a imagem e desenha os flocos por cima (redesenhar
+		// a tela inteira 12 vezes por segundo custava de 3 a 10 ms por quadro, conforme o tema).
+		int w = Math.round(FACE_W * pixelScale), h = Math.round(FACE_H * pixelScale);
+		if (snowBase == null || snowBase.getWidth() != w || snowBase.getHeight() != h) {
+			snowBase = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+			snowBaseStale = true;
+		}
+		if (snowBaseStale || dirty || isAnimating()) {
+			Graphics2D bg = snowBase.createGraphics();
+			bg.scale(pixelScale, pixelScale);
+			renderFrame(bg, pixelScale);
+			bg.dispose();
+			snowBaseStale = false;
+		}
+		java.awt.geom.AffineTransform t = g.getTransform();
+		Composite c = g.getComposite();
+		g.setComposite(AlphaComposite.Src);
+		g.scale(1 / pixelScale, 1 / pixelScale);
+		g.drawImage(snowBase, 0, 0, null);
+		g.setTransform(t);
+		g.setComposite(c);
+		float[] screen = theme.screen();
+		Shape clip = g.getClip();
+		float r = theme.screenRadius() * 2 + 2;
+		g.clip(new java.awt.geom.RoundRectangle2D.Float(screen[0] + 1, screen[1] + 1, screen[2] - 2, screen[3] - 2, r, r));
+		Wallpapers.snow(g, snowFrame < 0 ? 0 : snowFrame / (double) SNOW_FPS, screen[0], screen[1], screen[2], screen[3], snow);
+		g.setClip(clip);
+	}
+
+	private void renderFrame(Graphics2D g, float pixelScale) {
+		videoSurface = null;
+		renderScale = pixelScale;
 		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 		g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
@@ -3071,6 +4176,7 @@ public final class PhoneOS {
 
 		theme.render(g, this, pixelScale);
 		drawBadge(g);
+		drawWelcome(g);
 		drawCall(g);
 		drawModal(g);
 		drawBanner(g);
@@ -3109,13 +4215,22 @@ public final class PhoneOS {
 	}
 
 	/** Bolinha vermelha com as mensagens não lidas, sobre o ícone de Mensagens na tela inicial. */
+	/** Selos vermelhos nos ícones da tela inicial: Mensagens (não lidas), Telefone (perdidas), Mapa (localização nova), scroll.in. */
 	private void drawBadge(Graphics2D g) {
-		int unread = unreadTotal();
 		float visible = Ui.clamp01((unlock.f() - 0.85f) / 0.15f) * Ui.clamp01(1 - appOpen.f() * 6);
-		if (unread <= 0 || visible <= 0) {
+		if (visible <= 0) {
 			return;
 		}
-		float[] c = iconCenter("messages");
+		for (App app : apps) {
+			int n = iconBadge(app.id());
+			if (n > 0) {
+				drawBadge(g, app.id(), n, visible);
+			}
+		}
+	}
+
+	private void drawBadge(Graphics2D g, String appId, int unread, float visible) {
+		float[] c = iconCenter(appId);
 		String count = unread > 99 ? "99+" : Integer.toString(unread);
 		Composite old = g.getComposite();
 		g.setComposite(AlphaComposite.SrcOver.derive(visible));

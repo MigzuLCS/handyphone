@@ -48,6 +48,21 @@ public final class PhonePayloads {
 	 * {@code chamada:fim:<segundos>} e {@code chamada:perdida:<número de quem chamou>}. O celular monta a frase.
 	 */
 	public static final String SYSTEM_CALL = "chamada:";
+	/** Entrou no grupo aceitando um convite (1.5): {@code entrou:<número>}. */
+	public static final String SYSTEM_JOINED = "entrou:";
+	/** O dono renomeou o grupo (1.5): {@code nome:<número>:<nome novo>}. */
+	public static final String SYSTEM_RENAMED = "nome:";
+	/** Fotos de perfil (1.5): do celular (chave = número), do scroll.in (chave = id do feed) e de grupo (chave = id da conversa). */
+	public static final int AVATAR_PHONE = 0, AVATAR_FEED = 1, AVATAR_GROUP = 2;
+	/** {@link AvatarData} com este tipo = "este servidor tem fotos de perfil" (vai ao entrar). */
+	public static final int AVATAR_HELLO = -1;
+	/** {@link AvatarData} com esta versão = "a foto mudou": o celular joga fora a que tinha e pede de novo quando precisar. */
+	public static final int AVATAR_STALE = -1;
+	/** Tamanho máximo de uma foto de perfil (160 x 160 em JPEG fica em ~10 KB). */
+	public static final int MAX_AVATAR_BYTES = 48 * 1024;
+	public static final int MAX_AVATAR_KEY = 24;
+	/** Convites pendentes que um jogador recebe de uma vez (1.5). */
+	public static final int MAX_INVITES = 20;
 	/** Registros do histórico de chamadas que o servidor guarda por conta (os mais recentes). */
 	public static final int MAX_CALL_LOG = 30;
 
@@ -724,6 +739,177 @@ public final class PhonePayloads {
 
 		@Override
 		public PacketType<UploadEnd> type() {
+			return TYPE;
+		}
+	}
+
+	// ------------------------------------------------------------------ clipes de vídeo (1.6)
+
+	/** Um clipe da galeria (a miniatura vem por {@link PhotoGet} com {@code thumb}; o arquivo, por {@link ClipGet}). */
+	public record ClipEntry(long id, long time, int size, int durationMs, boolean audio) {
+	}
+
+	/** Uma conversa cuja última mensagem (a de número {@code seq}, como na entrada da lista) é um clipe. */
+	public record LastClip(long conversation, int seq) {
+	}
+
+	/**
+	 * "Nestas conversas a última mensagem é um clipe" (1.6), para a lista de conversas dizer "Clipe" em vez de "Foto": a entrada da conversa
+	 * ({@link ConversationEntry}) só diz que há foto. Vai logo depois de um {@link Sync} ou {@link ConvUpdate}, só para celulares que conhecem
+	 * o pacote; vale enquanto o {@code seq} for o da entrada (mensagem nova depois = não vale mais). Até {@code MAX_LIST} por pacote.
+	 */
+	public record ConvLastClips(List<LastClip> clips) implements Payload {
+		public static final PacketType<ConvLastClips> TYPE = PacketType.of("conv_last_clip", ConvLastClips::new);
+
+		private ConvLastClips(PhoneBuf buf) {
+			this(readList(buf, b -> new LastClip(b.readVarLong(), b.readVarInt())));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			writeList(buf, clips, (b, c) -> {
+				b.writeVarLong(c.conversation());
+				b.writeVarInt(c.seq());
+			});
+		}
+
+		@Override
+		public PacketType<ConvLastClips> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * A galeria de clipes do jogador e as regras do servidor (1.6). Sem este pacote (servidor antigo) o celular esconde o modo Vídeo.
+	 *
+	 * @param enabled    o servidor aceita clipes novos
+	 * @param maxSeconds duração máxima de um clipe
+	 * @param voice      o celular pode gravar vozes (conveniência: quem obedece é o celular)
+	 * @param gifs       o servidor aceita GIFs do computador
+	 */
+	public record ClipGallery(List<ClipEntry> clips, long usedBytes, long quotaBytes, boolean enabled, int maxSeconds, boolean voice, boolean gifs)
+		implements Payload {
+		public static final PacketType<ClipGallery> TYPE = PacketType.of("clip_gallery", ClipGallery::new);
+
+		private ClipGallery(PhoneBuf buf) {
+			this(readList(buf, b -> new ClipEntry(b.readVarLong(), b.readLong(), b.readVarInt(), b.readVarInt(), b.readBoolean())),
+				buf.readVarLong(), buf.readVarLong(), buf.readBoolean(), buf.readVarInt(), buf.readBoolean(), buf.readBoolean());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			writeList(buf, clips, (b, c) -> {
+				b.writeVarLong(c.id());
+				b.writeLong(c.time());
+				b.writeVarInt(c.size());
+				b.writeVarInt(c.durationMs());
+				b.writeBoolean(c.audio());
+			});
+			buf.writeVarLong(usedBytes);
+			buf.writeVarLong(quotaBytes);
+			buf.writeBoolean(enabled);
+			buf.writeVarInt(maxSeconds);
+			buf.writeBoolean(voice);
+			buf.writeBoolean(gifs);
+		}
+
+		@Override
+		public PacketType<ClipGallery> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * Começa o envio de um clipe (1.6): os bytes do arquivo HPCLIP em {@link UploadChunk}s e um {@link UploadEnd}, como uma foto (a
+	 * miniatura o servidor faz do primeiro quadro). A resposta é um {@link UploadResult} com o id do clipe.
+	 *
+	 * @param source {@link #SOURCE_CAMERA} ou {@link #SOURCE_IMPORT} (um GIF do computador)
+	 */
+	public record ClipUploadBegin(int token, int clipSize, int source) implements Payload {
+		public static final PacketType<ClipUploadBegin> TYPE = PacketType.of("clip_upload_begin", ClipUploadBegin::new);
+
+		private ClipUploadBegin(PhoneBuf buf) {
+			this(buf.readVarInt(), buf.readVarInt(), buf.readVarInt());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarInt(token);
+			buf.writeVarInt(clipSize);
+			buf.writeVarInt(source);
+		}
+
+		@Override
+		public PacketType<ClipUploadBegin> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * "Estes ids são clipes de vídeo" (1.6): vai antes de um {@link Messages} ou de uma página do scroll.in que mostra um clipe no campo de
+	 * foto, só para celulares que conhecem clipes (um celular antigo vê a miniatura como uma foto). Até {@code MAX_LIST} por pacote.
+	 */
+	public record ClipMeta(List<ClipEntry> clips) implements Payload {
+		public static final PacketType<ClipMeta> TYPE = PacketType.of("clip_meta", ClipMeta::new);
+
+		private ClipMeta(PhoneBuf buf) {
+			this(readList(buf, b -> new ClipEntry(b.readVarLong(), b.readLong(), b.readVarInt(), b.readVarInt(), b.readBoolean())));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			writeList(buf, clips, (b, c) -> {
+				b.writeVarLong(c.id());
+				b.writeLong(c.time());
+				b.writeVarInt(c.size());
+				b.writeVarInt(c.durationMs());
+				b.writeBoolean(c.audio());
+			});
+		}
+
+		@Override
+		public PacketType<ClipMeta> type() {
+			return TYPE;
+		}
+	}
+
+	/** Pede o arquivo de um clipe (1.6). A resposta vem em {@link ClipData}, ou {@link PhotoUnavailable} (com {@code thumb} falso). */
+	public record ClipGet(long id) implements Payload {
+		public static final PacketType<ClipGet> TYPE = PacketType.of("clip_get", ClipGet::new);
+
+		private ClipGet(PhoneBuf buf) {
+			this(buf.readVarLong());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(id);
+		}
+
+		@Override
+		public PacketType<ClipGet> type() {
+			return TYPE;
+		}
+	}
+
+	/** Uma parte (numerada) do arquivo de um clipe pedido pelo celular (1.6). */
+	public record ClipData(long id, int index, int count, byte[] data) implements Payload {
+		public static final PacketType<ClipData> TYPE = PacketType.of("clip_data", ClipData::new);
+
+		private ClipData(PhoneBuf buf) {
+			this(buf.readVarLong(), buf.readVarInt(), buf.readVarInt(), buf.readByteArray(MAX_CHUNK));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(id);
+			buf.writeVarInt(index);
+			buf.writeVarInt(count);
+			buf.writeByteArray(data);
+		}
+
+		@Override
+		public PacketType<ClipData> type() {
 			return TYPE;
 		}
 	}
@@ -1837,6 +2023,239 @@ public final class PhonePayloads {
 		}
 	}
 
+	// ------------------------------------------------------------------ grupos (1.5): convite, renomear, informações
+
+	/** Convida números para um grupo (só o dono). A resposta é sempre a mesma, para ninguém descobrir quem bloqueou quem. */
+	public record GroupInvite(long conversation, List<String> numbers) implements Payload {
+		public static final PacketType<GroupInvite> TYPE = PacketType.of("group_invite", GroupInvite::new);
+
+		private GroupInvite(PhoneBuf buf) {
+			this(buf.readVarLong(), readList(buf, b -> b.readUtf(MAX_NUMBER)));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(conversation);
+			writeList(buf, numbers, (b, n) -> b.writeUtf(n, MAX_NUMBER));
+		}
+
+		@Override
+		public PacketType<GroupInvite> type() {
+			return TYPE;
+		}
+	}
+
+	/** Aceita ou recusa um convite para um grupo. */
+	public record GroupAnswer(long conversation, boolean accept) implements Payload {
+		public static final PacketType<GroupAnswer> TYPE = PacketType.of("group_answer", GroupAnswer::new);
+
+		private GroupAnswer(PhoneBuf buf) {
+			this(buf.readVarLong(), buf.readBoolean());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(conversation);
+			buf.writeBoolean(accept);
+		}
+
+		@Override
+		public PacketType<GroupAnswer> type() {
+			return TYPE;
+		}
+	}
+
+	/** Renomeia um grupo (só o dono). */
+	public record GroupRename(long conversation, String title) implements Payload {
+		public static final PacketType<GroupRename> TYPE = PacketType.of("group_rename", GroupRename::new);
+
+		private GroupRename(PhoneBuf buf) {
+			this(buf.readVarLong(), buf.readUtf(MAX_NAME));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(conversation);
+			buf.writeUtf(title, MAX_NAME);
+		}
+
+		@Override
+		public PacketType<GroupRename> type() {
+			return TYPE;
+		}
+	}
+
+	/** Pede as informações de um grupo de que o jogador participa (responde {@link GroupInfo}). */
+	public record GroupInfoGet(long conversation) implements Payload {
+		public static final PacketType<GroupInfoGet> TYPE = PacketType.of("group_info_get", GroupInfoGet::new);
+
+		private GroupInfoGet(PhoneBuf buf) {
+			this(buf.readVarLong());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(conversation);
+		}
+
+		@Override
+		public PacketType<GroupInfoGet> type() {
+			return TYPE;
+		}
+	}
+
+	/** Um convite recebido: grupo, nome dele, quem convidou, quantos já estão nele e quando. */
+	public record InviteEntry(long conversation, String title, String inviter, int members, long time) {
+	}
+
+	/**
+	 * Os convites pendentes do jogador (1.5). Vai sempre ao entrar (mesmo vazio): é também o sinal de que o servidor sabe convidar,
+	 * adicionar e renomear (um servidor 1.4 nunca manda).
+	 */
+	public record GroupInvites(List<InviteEntry> invites) implements Payload {
+		public static final PacketType<GroupInvites> TYPE = PacketType.of("group_invites", GroupInvites::new);
+
+		public GroupInvites {
+			invites = List.copyOf(invites.size() > MAX_INVITES ? invites.subList(0, MAX_INVITES) : invites);
+		}
+
+		private GroupInvites(PhoneBuf buf) {
+			this(readList(buf, b -> new InviteEntry(b.readVarLong(), b.readUtf(MAX_NAME), b.readUtf(MAX_NUMBER), b.readVarInt(), b.readLong())));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			writeList(buf, invites, (b, e) -> {
+				b.writeVarLong(e.conversation());
+				b.writeUtf(e.title(), MAX_NAME);
+				b.writeUtf(e.inviter(), MAX_NUMBER);
+				b.writeVarInt(e.members());
+				b.writeLong(e.time());
+			});
+		}
+
+		@Override
+		public PacketType<GroupInvites> type() {
+			return TYPE;
+		}
+	}
+
+	/** Informações de um grupo: o dono, os membros (o mais antigo primeiro), os convidados pendentes e se quem pede pode mudar o grupo. */
+	public record GroupInfo(long conversation, String owner, List<String> members, List<String> pending, boolean manage) implements Payload {
+		public static final PacketType<GroupInfo> TYPE = PacketType.of("group_info", GroupInfo::new);
+
+		private GroupInfo(PhoneBuf buf) {
+			this(buf.readVarLong(), buf.readUtf(MAX_NUMBER), readList(buf, b -> b.readUtf(MAX_NUMBER)), readList(buf, b -> b.readUtf(MAX_NUMBER)),
+				buf.readBoolean());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(conversation);
+			buf.writeUtf(owner, MAX_NUMBER);
+			writeList(buf, members, (b, n) -> b.writeUtf(n, MAX_NUMBER));
+			writeList(buf, pending, (b, n) -> b.writeUtf(n, MAX_NUMBER));
+			buf.writeBoolean(manage);
+		}
+
+		@Override
+		public PacketType<GroupInfo> type() {
+			return TYPE;
+		}
+	}
+
+	// ------------------------------------------------------------------ fotos de perfil (1.5)
+
+	/**
+	 * Troca uma foto de perfil: uma foto da própria galeria ({@code photo}; 0 = tirar a foto) e o quadrado do recorte, em pixels da foto. O servidor
+	 * confere a origem, recorta e reduz: o celular nunca manda a imagem.
+	 */
+	public record AvatarSet(int kind, long target, long photo, int x, int y, int size) implements Payload {
+		public static final PacketType<AvatarSet> TYPE = PacketType.of("avatar_set", AvatarSet::new);
+
+		private AvatarSet(PhoneBuf buf) {
+			this(buf.readVarInt(), buf.readVarLong(), buf.readVarLong(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarInt(kind);
+			buf.writeVarLong(target);
+			buf.writeVarLong(photo);
+			buf.writeVarInt(x);
+			buf.writeVarInt(y);
+			buf.writeVarInt(size);
+		}
+
+		@Override
+		public PacketType<AvatarSet> type() {
+			return TYPE;
+		}
+	}
+
+	/** Pede as fotos da galeria que podem virar foto de perfil (resposta: {@link FeedEligible}, a mesma lista de ids). */
+	public record AvatarEligibleGet() implements Payload {
+		public static final PacketType<AvatarEligibleGet> TYPE = PacketType.of("avatar_eligible_get", AvatarEligibleGet::new);
+
+		private AvatarEligibleGet(PhoneBuf buf) {
+			this();
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+		}
+
+		@Override
+		public PacketType<AvatarEligibleGet> type() {
+			return TYPE;
+		}
+	}
+
+	/** Pede a foto de perfil de uma chave (número, id do feed ou id do grupo). */
+	public record AvatarGet(int kind, String key) implements Payload {
+		public static final PacketType<AvatarGet> TYPE = PacketType.of("avatar_get", AvatarGet::new);
+
+		private AvatarGet(PhoneBuf buf) {
+			this(buf.readVarInt(), buf.readUtf(MAX_AVATAR_KEY));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarInt(kind);
+			buf.writeUtf(key, MAX_AVATAR_KEY);
+		}
+
+		@Override
+		public PacketType<AvatarGet> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * A foto de perfil de uma chave: {@code version} 0 e sem bytes = sem foto (ou não pode ver: a mesma resposta), {@link #AVATAR_STALE} = mudou,
+	 * peça de novo; tipo {@link #AVATAR_HELLO} = o servidor tem fotos de perfil.
+	 */
+	public record AvatarData(int kind, String key, int version, byte[] jpeg) implements Payload {
+		public static final PacketType<AvatarData> TYPE = PacketType.of("avatar_data", AvatarData::new);
+
+		private AvatarData(PhoneBuf buf) {
+			this(buf.readVarInt(), buf.readUtf(MAX_AVATAR_KEY), buf.readVarInt(), buf.readByteArray(MAX_AVATAR_BYTES));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarInt(kind);
+			buf.writeUtf(key, MAX_AVATAR_KEY);
+			buf.writeVarInt(version);
+			buf.writeByteArray(jpeg);
+		}
+
+		@Override
+		public PacketType<AvatarData> type() {
+			return TYPE;
+		}
+	}
+
 	/** Pacotes do servidor para o celular, na ordem em que a plataforma os registra. */
 	public static final List<PacketType<?>> TO_CLIENT = List.of(
 		Sync.TYPE,
@@ -1865,7 +2284,14 @@ public final class PhonePayloads {
 		FeedGone.TYPE,
 		FeedComments.TYPE,
 		FeedEligible.TYPE,
-		FeedActivity.TYPE
+		FeedActivity.TYPE,
+		GroupInvites.TYPE,
+		GroupInfo.TYPE,
+		AvatarData.TYPE,
+		ClipGallery.TYPE,
+		ClipData.TYPE,
+		ClipMeta.TYPE,
+		ConvLastClips.TYPE
 	);
 
 	/** Pacotes do celular para o servidor, na ordem em que a plataforma os registra. */
@@ -1910,7 +2336,16 @@ public final class PhonePayloads {
 		FeedComment.TYPE,
 		FeedCommentDelete.TYPE,
 		FeedDelete.TYPE,
-		FeedReport.TYPE
+		FeedReport.TYPE,
+		GroupInvite.TYPE,
+		GroupAnswer.TYPE,
+		GroupRename.TYPE,
+		GroupInfoGet.TYPE,
+		AvatarSet.TYPE,
+		AvatarGet.TYPE,
+		AvatarEligibleGet.TYPE,
+		ClipUploadBegin.TYPE,
+		ClipGet.TYPE
 	);
 
 	/** Um pacote do celular: sabe o próprio tipo e se escreve no formato do jogo. */

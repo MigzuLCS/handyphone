@@ -1,4 +1,9 @@
 {
+	"clip.audio": {
+		"sounds": [
+			{"name": "handyphone:device/pull_1", "stream": true}
+		]
+	},
 	"device.pull": {
 		"subtitle": "subtitles.handyphone.device_pull",
 		"sounds": [

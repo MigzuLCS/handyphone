@@ -192,7 +192,10 @@ final class SettingsApp extends AppContent {
 			navRow(g, os, "page:" + p.name().toLowerCase(java.util.Locale.ROOT), p, new Color((Integer) row[1]), title(p), (String) row[2], rx, ry, rw);
 			ry += NAV_H + GAP;
 		}
-		return ry;
+		// Rever o assistente de boas-vindas (1.5).
+		ry += GAP;
+		button(g, "intro:replay", Lang.t("handyphone.settings.replay_intro"), rx, ry, rw, 22f, new Color(0x5B6170), os::showWelcome);
+		return ry + 22f + GAP;
 	}
 
 	private float drawAppearance(Graphics2D g, PhoneOS os, float rx, float y, float rw, Color accent) {
@@ -214,8 +217,121 @@ final class SettingsApp extends AppContent {
 		int accentRgb = os.settings().accent();
 		ry = colorRow(g, os, "accent", accentHex, accentRgb, -1, rgb -> os.changeSettings(x -> x.setAccent(rgb)), rx, ry, rw, accent);
 		ry = hint(g, accentRgb == -1 ? Lang.t("handyphone.settings.accent.auto") : Lang.t("handyphone.settings.accent.fixed"), rx, ry, rw);
-
+		ry = drawWallpapers(g, os, rx, ry + 6f, rw, accent);
 		return ry;
+	}
+
+	// ------------------------------------------------------------------ papel de parede (1.5)
+
+	/** Miniaturas prontas dos papéis de parede (chave = tema + papel de parede + escala); poucas, soltas ao trocar de tema. */
+	private static final java.util.Map<String, java.awt.image.BufferedImage> thumbs = new java.util.HashMap<>();
+	private static String thumbsTheme = "";
+
+	/** As opções da lista, na ordem: o do tema, o de Natal (só em dezembro com o enfeite), os prontos e a foto. */
+	private static List<String> wallpaperOptions(PhoneOS os) {
+		List<String> out = new ArrayList<>();
+		out.add(Wallpapers.THEME);
+		if (os.seasonalActive()) {
+			out.add(Wallpapers.CHRISTMAS);
+		}
+		out.add(Wallpapers.HILLS);
+		out.add(Wallpapers.BLOCKS);
+		out.add(Wallpapers.PLAIN);
+		out.add(Wallpapers.PHOTO);
+		return out;
+	}
+
+	private float drawWallpapers(Graphics2D g, PhoneOS os, float rx, float y, float rw, Color accent) {
+		float ry = label(g, Lang.t("handyphone.settings.wallpaper"), rx, y);
+		String chosen = os.wallpaperChoice();
+		if (chosen.isEmpty()) {
+			chosen = Wallpapers.THEME;
+		}
+		List<String> options = wallpaperOptions(os);
+		float tw = tileW(rw), picH = Math.round((tw - 8f) * 1.5f), th = picH + 18f;
+		for (int i = 0; i < options.size(); i++) {
+			String id = options.get(i);
+			float tx = rx + (i % 3) * (tw + GAP), ty = ry + (i / 3) * (th + GAP);
+			wallpaperTile(g, os, id, id.equals(chosen), tx, ty, tw, th, picH, accent);
+		}
+		ry += ((options.size() + 2) / 3) * (th + GAP);
+		ry = hint(g, Lang.t("handyphone.settings.wallpaper.photo_hint"), rx, ry, rw) + GAP;
+		PhoneSettings s = os.settings();
+		toggleRow(g, rx, ry, rw, accent, "toggle:seasonal", Lang.t("handyphone.settings.seasonal.title"),
+			Lang.t("handyphone.settings.seasonal.subtitle"), s.seasonal(), PhoneSound.SELECT,
+			() -> os.changeSettings(x -> x.setSeasonal(!x.seasonal())));
+		return ry + TOGGLE_H + GAP;
+	}
+
+	/** Figurinha de papel de parede: a miniatura em pé (como a tela do celular) e o nome embaixo. */
+	private void wallpaperTile(Graphics2D g, PhoneOS os, String id, boolean selected, float x, float y, float w, float h, float picH, Color accent) {
+		boolean photoMissing = Wallpapers.PHOTO.equals(id) && os.wallpaperPhoto() == null;
+		boolean down = hit("wallpaper:" + id, x, y, w, h, PhoneSound.SELECT, () -> {
+			if (photoMissing) {
+				// Sem foto ainda: abre a Galeria, onde a foto aberta tem o botão de papel de parede.
+				os.launch("gallery");
+			} else {
+				os.setWallpaper(id);
+			}
+		});
+		card(g, x, y, w, h, down, selected ? accent : null);
+		float pad = 4f;
+		RoundRectangle2D pic = new RoundRectangle2D.Float(x + pad, y + pad, w - 2 * pad, picH, 6f, 6f);
+		java.awt.Shape oldClip = g.getClip();
+		g.clip(pic);
+		if (photoMissing) {
+			g.setColor(new Color(0xE4E6EC));
+			g.fill(pic);
+			// Um "+" no meio.
+			float cx = x + w / 2f, cy = y + pad + picH / 2f;
+			g.setColor(new Color(0x8A8F9C));
+			g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+			g.draw(new Line2D.Float(cx - 6, cy, cx + 6, cy));
+			g.draw(new Line2D.Float(cx, cy - 6, cx, cy + 6));
+		} else {
+			java.awt.image.BufferedImage img = thumb(os, id, w - 2 * pad, picH);
+			g.drawImage(img, Math.round(x + pad), Math.round(y + pad), Math.round(w - 2 * pad), Math.round(picH), null);
+		}
+		g.setClip(oldClip);
+		g.setStroke(new BasicStroke(0.7f));
+		g.setColor(LINE);
+		g.draw(pic);
+		g.setColor(selected ? accent : INK);
+		g.setFont(Ui.font(Font.BOLD, 8f));
+		Ui.centered(g, fit(g, Lang.t("handyphone.settings.wallpaper." + id), w - 6), x + w / 2f, y + h - 5.5f);
+	}
+
+	/** Miniatura do papel de parede {@code id} no tema em uso: o pedaço da tela, a 3 pixels por ponto. */
+	static java.awt.image.BufferedImage thumb(PhoneOS os, String id, float w, float h) {
+		if (!thumbsTheme.equals(os.theme.id())) {
+			thumbs.clear();
+			thumbsTheme = os.theme.id();
+		}
+		String key = Wallpapers.THEME.equals(id) ? Wallpapers.DEFAULT : id;
+		if (Wallpapers.PHOTO.equals(id)) {
+			key = os.wallpaperKey().startsWith(Wallpapers.PHOTO) ? os.wallpaperKey() : Wallpapers.PHOTO + ":" + System.identityHashCode(os.wallpaperPhoto());
+		}
+		String cacheKey = key + "@" + Math.round(w) + "x" + Math.round(h);
+		java.awt.image.BufferedImage img = thumbs.get(cacheKey);
+		if (img != null) {
+			return img;
+		}
+		if (thumbs.size() > 16) {
+			thumbs.clear();
+		}
+		float scale = 3f;
+		img = new java.awt.image.BufferedImage(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), java.awt.image.BufferedImage.TYPE_INT_RGB);
+		Graphics2D tg = img.createGraphics();
+		float[] screen = os.theme.screen();
+		// A tela cobrindo a figurinha, centrada (corta o que sobra dos lados ou de cima e de baixo).
+		float k = Math.max(w * scale / screen[2], h * scale / screen[3]);
+		tg.translate(img.getWidth() / 2.0, img.getHeight() / 2.0);
+		tg.scale(k, k);
+		tg.translate(-(screen[0] + screen[2] / 2.0), -(screen[1] + screen[3] / 2.0));
+		os.theme.paintWallpaper(tg, key, os.wallpaperPhoto());
+		tg.dispose();
+		thumbs.put(cacheKey, img);
+		return img;
 	}
 
 	/** Campos do código hex das duas cores (só aceitam 0-9 e A-F; com 6 dígitos a cor vale na hora). */
@@ -443,9 +559,10 @@ final class SettingsApp extends AppContent {
 		switch (style) {
 			case CROSS -> CursorArt.cross(g, cx, cy, 8f);
 			case HAND -> {
-				float scale = 1.3f;
-				// A mão (de 0,1 a 15,6 de largura e 20,5 de altura) centrada na figurinha; a ponta do dedo fica em (5,5, 0,55).
-				CursorArt.hand(g, cx - (7.85f - 5.5f) * scale, cy - (10.3f - 0.55f) * scale, scale);
+				// A mão em pixels (1.5) centrada na figurinha, com pixels inteiros (2 pontos por pixel da arte).
+				float px = 2f;
+				CursorArt.pixelHand(g, cx - (CursorArt.PIXEL_W / 2f - CursorArt.PIXEL_HOT_X) * px, cy - (CursorArt.PIXEL_H / 2f - CursorArt.PIXEL_HOT_Y) * px,
+					px, false);
 			}
 		}
 	}
@@ -515,7 +632,24 @@ final class SettingsApp extends AppContent {
 					os.playSound(PhoneSound.NOTIFICATION);
 				}
 			});
-		return ry + TOGGLE_H + GAP;
+		ry += TOGGLE_H + GAP;
+		// Bolinhas ao lado da barra de itens (1.5): só ícone e número, nunca o texto.
+		toggleRow(g, rx, ry, rw, accent, "toggle:hud_icons", Lang.t("handyphone.settings.hud_icons.title"),
+			Lang.t("handyphone.settings.hud_icons.subtitle"), s.hudIcons(), PhoneSound.SELECT,
+			() -> os.changeSettings(x -> x.setHudIcons(!x.hudIcons())));
+		ry += TOGGLE_H + GAP;
+		if (s.hudIcons()) {
+			// Uma chave por tipo de bolinha.
+			String[] keys = {"messages", "missed", "live", "feed"};
+			for (int type = 0; type < keys.length; type++) {
+				int t = type;
+				toggleRow(g, rx, ry, rw, accent, "toggle:hud_" + keys[type], Lang.t("handyphone.settings.hud_icons." + keys[type]),
+					Lang.t("handyphone.settings.hud_icons." + keys[type] + ".subtitle"), s.hudShows(type), PhoneSound.SELECT,
+					() -> os.changeSettings(x -> x.setHudShows(t, !x.hudShows(t))));
+				ry += TOGGLE_H + GAP;
+			}
+		}
+		return ry;
 	}
 
 	private float drawPrivacy(Graphics2D g, PhoneOS os, float rx, float y, float rw, Color accent) {

@@ -29,15 +29,25 @@ public final class PhoneConfig {
 		+ "(camera, gallery, sending in a chat); photos already in conversations can still be downloaded by the people in them; to remove "
 		+ "content use /handyphone wipe. | The server owner can read everything: messages, photos and places are stored as unencrypted JSON "
 		+ "and JPEG files in <world>/handyphone/. | If this file has a JSON error, live location, map, location messages, computer upload, "
-		+ "photos, calls and scroll.in are turned OFF until you fix it (see the server log). | Calls: they need the Simple Voice Chat mod (on the server "
+		+ "photos, calls, scroll.in and video clips (with voice recording and GIFs) are turned OFF until you fix it (see the server log). | Calls: they need the Simple Voice Chat mod (on the server "
 		+ "and on every player); without it the Phone app says calls aren't available. Call audio is relayed by the server and is NOT "
 		+ "recorded. crossDimensionCalls=false stops people in another dimension from hearing the call. Muting someone (/handyphone mute) "
 		+ "also removes their voice from calls. Call audio passes through the server (which, with another plugin, could record it): "
 		+ "this mod records nothing. | 'Busy' and 'declined' tell the caller that the number is online (only callers who were not blocked). | "
 		+ "scroll.in (publicFeed): photos posted there are seen by EVERYONE on the server; the post never carries where the photo was taken. "
-		+ "feedPhotoSource=camera (default) only accepts photos taken with the phone Camera; like allowComputerUpload this is a CONVENIENCE, not "
-		+ "protection (a modified client can claim a picture came from the camera). feedPhotoSource=any also accepts pictures from the computer. "
-		+ "Moderation: /handyphone post remove <id>, /handyphone reports, and /handyphone wipe also removes posts, likes and comments.";
+		+ "feedPhotoSource=any (default) also accepts pictures from the computer; feedPhotoSource=camera only accepts photos taken with the phone "
+		+ "Camera (like allowComputerUpload this is a CONVENIENCE, not protection: a modified client can claim a picture came from the camera). "
+		+ "Moderation: /handyphone post remove <id>, /handyphone reports, and /handyphone wipe also removes posts, likes and comments. | "
+		+ "Profile photos: avatarAllowComputerPhotos=true (default) lets players use pictures from the computer as their profile photo; false "
+		+ "only accepts Camera photos (a convenience, not protection, like feedPhotoSource). /handyphone avatar remove <player> takes one down. | "
+		+ "Video clips (clipsEnabled): short videos with sound recorded with the phone Camera, stored in <world>/handyphone/clips/ with their own "
+		+ "quota (clipQuotaMb per player, clipTotalMb for the whole server). A clip records the game sound and, with Simple Voice Chat, the voice of "
+		+ "the player and of the people nearby (the audio relayed by a HandyPhone call is never recorded, but someone nearby talking on a call "
+		+ "is heard like any nearby voice). clipVoiceRecording=false tells phones not to record voices "
+		+ "and allowComputerGifs=false refuses GIFs from the computer: both are a CONVENIENCE, not protection (a modified client can ignore the "
+		+ "first and claim a GIF came from the camera). The server checks every clip and decodes each of its frames (JPEG) before storing it. "
+		+ "maxClipSeconds is at most 15; a clip is at most 4 MB (about 2 MB per 10 s of fast movement). Moderation: /handyphone clip remove <id>; /handyphone wipe also "
+		+ "removes clips.";
 
 	/**
 	 * Aceita fotos enviadas do computador (arrastar ou colar). Desligado, o servidor
@@ -60,6 +70,30 @@ public final class PhoneConfig {
 	public int maxPhotosPerPlayer = PhonePayloads.MAX_GALLERY;
 	/** Teto de todas as fotos do servidor somadas, em megabytes: contas demais vezes a cota por jogador não podem encher o disco. */
 	public int photoTotalMb = 2048;
+
+	/**
+	 * Clipes de vídeo (1.6): gravar pela Câmera, guardar e assistir. Desligado, o servidor recusa novos clipes e o celular esconde o modo
+	 * Vídeo; clipes que já estão em conversas continuam podendo ser baixados por quem participa (como {@link #photosEnabled}).
+	 */
+	public boolean clipsEnabled = true;
+	/** Cota de clipes por jogador, em megabytes (separada da cota de fotos). Um clipe de 10 s tem de 1,2 a 2 MB (JPEG por quadro). */
+	public int clipQuotaMb = 30;
+	/** Duração máxima de um clipe, em segundos (1 a 15; padrão 15, decisão do Migzu em 2026-11-30). */
+	public int maxClipSeconds = 15;
+	/** Teto de clipes por jogador (no máximo {@link PhonePayloads#MAX_GALLERY}). */
+	public int maxClipsPerPlayer = 100;
+	/** Teto de todos os clipes do servidor somados, em megabytes. */
+	public int clipTotalMb = 2048;
+	/**
+	 * O clipe pode gravar vozes (a do próprio jogador e a de quem está perto, pelo Simple Voice Chat). Falso = o celular grava só o som do
+	 * jogo. <b>Conveniência, não proteção:</b> quem obedece é o celular, e um cliente modificado pode ignorar.
+	 */
+	public boolean clipVoiceRecording = true;
+	/**
+	 * Aceita GIFs do computador (viram clipes sem som). Desligado, o servidor recusa o que o cliente declara como "do computador". Como o
+	 * {@link #allowComputerUpload}, é conveniência, não proteção.
+	 */
+	public boolean allowComputerGifs = true;
 
 	/** Mandar a localização (a atual ou um ponto marcado) em mensagem. Desligado, o servidor recusa e o app esconde as opções. */
 	public boolean locationMessagesEnabled = true;
@@ -95,10 +129,16 @@ public final class PhoneConfig {
 	/** Liga o scroll.in (fotos públicas para o servidor todo, 1.4). Desligado, o servidor recusa tudo e o ícone some do celular. */
 	public boolean publicFeed = true;
 	/**
-	 * De onde podem vir as fotos publicadas: {@code camera} (padrão) = só as tiradas com a Câmera do celular; {@code any} = também as do
-	 * computador. É conveniência, não proteção: um cliente modificado pode declarar "câmera" (como no {@link #allowComputerUpload}).
+	 * De onde podem vir as fotos publicadas: {@code any} (padrão desde a 1.5) = também as do computador; {@code camera} = só as tiradas com a
+	 * Câmera do celular. É conveniência, não proteção: um cliente modificado pode declarar "câmera" (como no {@link #allowComputerUpload}).
+	 * Servidor que já tinha o arquivo da 1.4 continua com o valor gravado nele.
 	 */
-	public String feedPhotoSource = "camera";
+	public String feedPhotoSource = "any";
+	/**
+	 * Fotos do computador podem virar foto de perfil (1.5; padrão: sim). Falso = só as tiradas com a Câmera do celular, como o
+	 * {@code feedPhotoSource=camera}: conveniência, não proteção (um cliente modificado pode declarar "câmera").
+	 */
+	public boolean avatarAllowComputerPhotos = true;
 	/** Publicações por jogador a cada 24 horas. */
 	public int feedPostsPerDay = 10;
 	/** Publicações no servidor todo (no máximo 10.000); passando disso, as mais antigas saem do feed (a foto continua na galeria do dono). */
@@ -122,6 +162,14 @@ public final class PhoneConfig {
 		return Math.max(1, photoTotalMb) * 1024L * 1024L;
 	}
 
+	public long clipQuotaBytes() {
+		return Math.max(1, clipQuotaMb) * 1024L * 1024L;
+	}
+
+	public long clipTotalBytes() {
+		return Math.max(1, clipTotalMb) * 1024L * 1024L;
+	}
+
 	/**
 	 * Lê as opções. <b>Falha fechada:</b> com o arquivo ilegível (uma vírgula a mais, um valor de tipo errado), as
 	 * opções que expõem dados (localização ao vivo, mapa, localização em mensagem, envio do computador e fotos) ficam
@@ -142,7 +190,7 @@ public final class PhoneConfig {
 		} catch (IOException | RuntimeException e) {
 			HandyPhoneCore.LOGGER.error(
 				"HandyPhone: {} couldn't be read ({}). For safety these were turned OFF: liveLocationEnabled, mapTilesEnabled, "
-					+ "locationMessagesEnabled, allowComputerUpload, photosEnabled and callsEnabled. The file was not changed; fix the error and restart the server.",
+					+ "locationMessagesEnabled, allowComputerUpload, photosEnabled, callsEnabled, publicFeed, clipsEnabled, clipVoiceRecording and allowComputerGifs. The file was not changed; fix the error and restart the server.",
 				file, e.toString()
 			);
 			return failClosed();
@@ -171,6 +219,10 @@ public final class PhoneConfig {
 		config.callsEnabled = false;
 		// O feed é público: um erro de vírgula não pode ligá-lo de volta.
 		config.publicFeed = false;
+		// Clipes gravam a voz de quem está perto: um erro de vírgula não pode ligar de volta nada disso.
+		config.clipsEnabled = false;
+		config.clipVoiceRecording = false;
+		config.allowComputerGifs = false;
 		config.failedClosed = true;
 		return config;
 	}
@@ -190,5 +242,9 @@ public final class PhoneConfig {
 		}
 		feedPostsPerDay = Math.max(1, Math.min(feedPostsPerDay, 200));
 		feedMaxPosts = Math.max(10, Math.min(feedMaxPosts, 10_000));
+		clipQuotaMb = Math.max(1, Math.min(clipQuotaMb, 4096));
+		maxClipSeconds = Math.max(1, Math.min(maxClipSeconds, 15));
+		maxClipsPerPlayer = Math.max(1, Math.min(maxClipsPerPlayer, PhonePayloads.MAX_GALLERY));
+		clipTotalMb = Math.max(clipQuotaMb, Math.min(clipTotalMb, 1_000_000));
 	}
 }

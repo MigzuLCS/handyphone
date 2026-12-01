@@ -1,0 +1,196 @@
+package dev.migzu.handyphone.client.clip;
+
+import com.mojang.blaze3d.audio.Channel;
+import com.mojang.blaze3d.audio.ListenerTransform;
+import dev.migzu.handyphone.HandyPhone;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.client.resources.sounds.Sound;
+import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * O som do jogo nos clipes (1.6 B): em vez de gravar a saída do OpenAL (impossível: o "loopback" é um dispositivo à parte, ver o teste
+ * técnico), registra <b>o que o jogo mandou tocar</b> e quando: o arquivo OGG, a posição, o volume e o tom já calculados (volume geral e da
+ * categoria do jogador inclusos), o alcance, se é relativo ao ouvinte e se repete, e as mudanças de sons que se movem. Ao parar, o
+ * {@link ClipAudioMix} decodifica os mesmos OGG e mistura, com distância e lado pela posição do ouvinte a cada quadro gravado.
+ *
+ * <p>Sem gravar o custo é só o mapa dos canais ativos (um registro por som tocado, solto quando o canal acaba): os sons que já tocavam
+ * antes de a gravação começar (música, chuva, um som em laço) entram também, do ponto em que estavam. Fica de fora, de propósito: os sons
+ * do próprio celular (namespace {@code handyphone}). Os ganchos rodam na thread de som do jogo.
+ */
+public final class ClipSounds {
+	private ClipSounds() {
+	}
+
+	/** Um estado de um som num instante (volume e tom já calculados pelo jogo, posição no mundo ou relativa). */
+	record State(long nanos, float volume, float pitch, double x, double y, double z) {
+	}
+
+	/** Um som tocado num canal. */
+	static final class Track {
+		final Identifier file;
+		final boolean relative, looping, attenuated;
+		final float range;
+		/** Quando começou a tocar de fato ({@code Channel.play}); antes disso, o momento em que foi configurado. */
+		volatile long startNanos;
+		volatile long endNanos = Long.MAX_VALUE;
+		private final List<State> states = new ArrayList<>(2);
+		private float volume, pitch;
+		private double x, y, z;
+
+		Track(Identifier file, boolean relative, boolean looping, boolean attenuated, float range, float volume, float pitch, Vec3 pos, long now) {
+			this.file = file;
+			this.relative = relative;
+			this.looping = looping;
+			this.attenuated = attenuated;
+			this.range = range;
+			this.volume = volume;
+			this.pitch = pitch;
+			this.x = pos.x;
+			this.y = pos.y;
+			this.z = pos.z;
+			this.startNanos = now;
+			states.add(new State(now, volume, pitch, x, y, z));
+		}
+
+		synchronized void change(long now, Float newVolume, Float newPitch, Vec3 pos) {
+			if (newVolume != null) {
+				volume = newVolume;
+			}
+			if (newPitch != null) {
+				pitch = newPitch;
+			}
+			if (pos != null) {
+				x = pos.x;
+				y = pos.y;
+				z = pos.z;
+			}
+			// Um som que se move muda a cada tick: guarda no máximo um estado a cada 50 ms (o bastante para a mistura).
+			State last = states.getLast();
+			if (now - last.nanos() < 50_000_000L && states.size() > 1) {
+				states.set(states.size() - 1, new State(last.nanos(), volume, pitch, x, y, z));
+			} else if (states.size() < 4000) {
+				states.add(new State(now, volume, pitch, x, y, z));
+			}
+		}
+
+		synchronized List<State> states() {
+			return List.copyOf(states);
+		}
+	}
+
+	/** Posição e orientação do ouvinte (a câmera) num instante. */
+	record Listener(long nanos, double x, double y, double z, double rx, double ry, double rz) {
+	}
+
+	/** O que foi gravado entre o começo e o fim de uma gravação. */
+	record Session(long startNanos, long endNanos, List<Track> tracks, List<Listener> listener) {
+	}
+
+	private static final Map<Channel, Track> ACTIVE = new ConcurrentHashMap<>();
+	private static volatile List<Track> recording;
+	private static volatile List<Listener> listener;
+	private static long sessionStart;
+
+	/** Gancho: o jogo configurou um canal para tocar um som (thread de som). */
+	public static void onPlay(float pitch, float volume, SoundInstance instance, float range, boolean looping, Vec3 pos, Channel channel) {
+		try {
+			Identifier id = instance.getIdentifier();
+			Sound sound = instance.getSound();
+			if (id == null || sound == null || HandyPhone.MOD_ID.equals(id.getNamespace())) {
+				return;
+			}
+			Track track = new Track(sound.getPath(), instance.isRelative(), looping,
+				instance.getAttenuation() == SoundInstance.Attenuation.LINEAR, range, volume, pitch, pos, System.nanoTime());
+			ACTIVE.put(channel, track);
+			List<Track> rec = recording;
+			if (rec != null) {
+				synchronized (rec) {
+					rec.add(track);
+				}
+			}
+		} catch (RuntimeException e) {
+			// Nunca atrapalhar o som do jogo.
+		}
+	}
+
+	public static void onStarted(Channel channel) {
+		Track track = ACTIVE.get(channel);
+		if (track != null && track.states.size() <= 1) {
+			track.startNanos = System.nanoTime();
+		}
+	}
+
+	public static void onVolume(Channel channel, float volume) {
+		Track track = ACTIVE.get(channel);
+		if (track != null) {
+			track.change(System.nanoTime(), volume, null, null);
+		}
+	}
+
+	public static void onPitch(Channel channel, float pitch) {
+		Track track = ACTIVE.get(channel);
+		if (track != null) {
+			track.change(System.nanoTime(), null, pitch, null);
+		}
+	}
+
+	public static void onPosition(Channel channel, Vec3 pos) {
+		Track track = ACTIVE.get(channel);
+		if (track != null) {
+			track.change(System.nanoTime(), null, null, pos);
+		}
+	}
+
+	public static void onStopped(Channel channel) {
+		Track track = ACTIVE.remove(channel);
+		if (track != null) {
+			track.endNanos = System.nanoTime();
+		}
+	}
+
+	/** Começa a guardar (o instante do primeiro quadro do vídeo); os sons que já tocam entram junto. */
+	static synchronized void startSession(long startNanos) {
+		List<Track> rec = new ArrayList<>(ACTIVE.values());
+		sessionStart = startNanos;
+		listener = new ArrayList<>();
+		recording = rec;
+	}
+
+	/** O ouvinte num quadro gravado (thread de renderização). */
+	static void sampleListener(ListenerTransform transform) {
+		List<Listener> list = listener;
+		if (list == null || transform == null) {
+			return;
+		}
+		Vec3 p = transform.position(), r = transform.right();
+		synchronized (list) {
+			list.add(new Listener(System.nanoTime(), p.x, p.y, p.z, r.x, r.y, r.z));
+		}
+	}
+
+	/** Para de guardar e devolve o que foi gravado (null se não havia gravação). */
+	static synchronized Session endSession(long endNanos) {
+		List<Track> rec = recording;
+		List<Listener> list = listener;
+		recording = null;
+		listener = null;
+		if (rec == null) {
+			return null;
+		}
+		synchronized (rec) {
+			synchronized (list) {
+				return new Session(sessionStart, endNanos, List.copyOf(rec), List.copyOf(list));
+			}
+		}
+	}
+
+	/** Quantos canais estão sendo acompanhados (medição e testes). */
+	public static int activeCount() {
+		return ACTIVE.size();
+	}
+}

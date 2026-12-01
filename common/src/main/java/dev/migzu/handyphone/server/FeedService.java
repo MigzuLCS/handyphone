@@ -160,7 +160,7 @@ final class FeedService {
 		if (data.parked == null) {
 			data.parked = new ArrayList<>();
 		}
-		boolean photosClean = service.photoStore().loadedClean();
+		boolean photosClean = service.mediaLoadedClean();
 		List<Post> all = new ArrayList<>(data.posts);
 		all.addAll(data.parked);
 		all.sort((a, b) -> a == null || b == null ? 0 : Long.compare(a.id, b.id));
@@ -175,7 +175,7 @@ final class FeedService {
 				dirty = true;
 				continue;
 			}
-			PhotoStore.Photo photo = service.photoStore().get(post.photo);
+			PhotoStore.Photo photo = service.media(post.photo);
 			if (photo == null && !photosClean) {
 				// O índice de fotos não foi lido inteiro: a foto pode só estar num índice ilegível. Guarda, fora do feed.
 				it.remove();
@@ -267,6 +267,11 @@ final class FeedService {
 	}
 
 	/** Um bloqueou o outro (em qualquer sentido)? Então não se veem no feed. */
+	/** A foto do perfil do scroll.in de {@code owner} aparece para {@code viewer}: o feed ligado e nenhum bloqueio entre os dois (como as publicações). */
+	boolean canSeeAvatar(UUID owner, UUID viewer) {
+		return enabled() && (owner.equals(viewer) || !apart(owner, viewer));
+	}
+
 	private boolean apart(UUID a, UUID b) {
 		return !a.equals(b) && (service.isBlocked(a, b) || service.isBlocked(b, a));
 	}
@@ -355,6 +360,11 @@ final class FeedService {
 			}
 			page.add(entry(viewer, post));
 		}
+		List<Long> shown = new ArrayList<>();
+		for (PhonePayloads.FeedPostEntry e : page) {
+			shown.add(e.photo());
+		}
+		service.sendClipMeta(player, shown);
 		PhoneService.send(player, new PhonePayloads.FeedPage(packet.author(), packet.before(), page, more));
 	}
 
@@ -363,7 +373,12 @@ final class FeedService {
 			return;
 		}
 		List<Long> ids = new ArrayList<>();
-		for (PhotoStore.Photo photo : service.photoStore().gallery(player.getUUID())) {
+		List<PhotoStore.Photo> media = new ArrayList<>(service.photoStore().gallery(player.getUUID()));
+		// Clipes de vídeo (1.6) também podem ser publicados, com a mesma regra de origem.
+		if (service.clipsOn()) {
+			media.addAll(service.clipStore().gallery(player.getUUID()));
+		}
+		for (PhotoStore.Photo photo : media) {
 			if (eligible(player.getUUID(), photo) && ids.size() < PhonePayloads.MAX_GALLERY) {
 				ids.add(photo.id);
 			}
@@ -373,12 +388,16 @@ final class FeedService {
 
 	void onPublish(PhonePlayer player, PhonePayloads.FeedPublish packet) {
 		UUID who = player.getUUID();
-		if (!enabled() || !service.photosOn()) {
+		PhotoStore.Photo photo = service.media(packet.photo());
+		if (!enabled() || photo != null && !photo.isClip() && !service.photosOn()) {
 			PhoneService.notice(player, "handyphone.notice.feed.off");
 			return;
 		}
 		service.account(player);
-		PhotoStore.Photo photo = service.photoStore().get(packet.photo());
+		if (photo != null && photo.isClip() && !service.clipsOn()) {
+			PhoneService.notice(player, "handyphone.notice.clips_off");
+			return;
+		}
 		if (!eligible(who, photo)) {
 			PhoneService.notice(player, "handyphone.notice.feed.not_eligible");
 			return;
@@ -428,10 +447,12 @@ final class FeedService {
 		}
 		boolean changed = packet.on() ? post.likes.add(who) : post.likes.remove(who);
 		if (!changed) {
+			service.sendClipMeta(player, List.of(post.photo));
 			PhoneService.send(player, new PhonePayloads.FeedPost(entry(who, post)));
 			return;
 		}
 		dirty = true;
+		service.sendClipMeta(player, List.of(post.photo));
 		PhoneService.send(player, new PhonePayloads.FeedPost(entry(who, post)));
 		if (packet.on() && !post.owner.equals(who) && likeNoticed.add(post.id + ":" + who)) {
 			if (likeNoticed.size() > 5000) {
@@ -460,6 +481,7 @@ final class FeedService {
 			}
 		}
 		PhoneService.send(player, new PhonePayloads.FeedComments(post.id, list));
+		service.sendClipMeta(player, List.of(post.photo));
 		PhoneService.send(player, new PhonePayloads.FeedPost(entry(who, post)));
 	}
 
@@ -653,6 +675,7 @@ final class FeedService {
 		PhonePlayer owner = service.online(post.owner);
 		if (owner != null) {
 			PhoneService.send(owner, new PhonePayloads.FeedActivity(kind, displayName(actor), post.id));
+			service.sendClipMeta(owner, List.of(post.photo));
 			PhoneService.send(owner, new PhonePayloads.FeedPost(entry(post.owner, post)));
 		}
 	}

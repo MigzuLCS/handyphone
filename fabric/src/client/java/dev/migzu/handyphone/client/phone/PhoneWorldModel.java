@@ -185,10 +185,15 @@ public final class PhoneWorldModel {
 			arm.yRot = inward * 0.5f + headY * 0.3f;
 			arm.zRot = 0f;
 		} else if (pose == SELFIE) {
-			// Selfie: braço esticado para a frente e para cima, aberto para o lado da mão (o celular fica na frente do rosto, um pouco
-			// acima e de lado, de onde a câmera frontal o enquadra). A cabeça olha para o celular.
-			arm.xRot = headX - Mth.HALF_PI - 0.35f + (state.isCrouching ? 0.3f : 0f);
-			arm.yRot = headY - inward * 0.32f;
+			// Selfie: braço para a frente e para BAIXO, na direção da lente, puxado para o meio do corpo (como numa selfie de verdade, ele sai
+			// do quadro por baixo). Antes ia para a frente e para cima, aberto para o lado: na foto ficava um braço levantado, que lembrava uma
+			// saudação (2026-11-29, pedido do Migzu). Segue só metade da inclinação da cabeça, para não subir quando o jogador olha para cima.
+			// Na própria selfie (celular escondido, a câmera do jogo é a lente) o braço desce e sai do quadro; para quem olha de fora, vai reto
+			// para a frente na altura do ombro (sem subir), com o celular virado para o rosto.
+			boolean ownShot = holder.handyphone$phoneTheme() == HIDDEN_PHONE;
+			float down = ownShot ? SELFIE_ARM_DOWN : SELFIE_ARM_LEVEL;
+			arm.xRot = headX * 0.5f - Mth.HALF_PI + down + t(TWEAK_ARM) + (state.isCrouching ? 0.3f : 0f);
+			arm.yRot = headY + inward * SELFIE_ARM_IN;
 			arm.zRot = 0f;
 		} else {
 			// Câmera: braço esticado na direção do olhar, um pouco para o meio, como quem enquadra.
@@ -197,6 +202,9 @@ public final class PhoneWorldModel {
 			arm.zRot = 0f;
 		}
 	}
+
+	/** Selfie: quanto o braço fica abaixo da horizontal e quanto vem para o meio do corpo (radianos). */
+	private static final float SELFIE_ARM_DOWN = 0.55f, SELFIE_ARM_LEVEL = 0.08f, SELFIE_ARM_IN = 0.2f;
 
 	/** Cabeça baixa (radianos) e braço levantado (radianos, negativo = para a frente) da pose "usando". */
 	private static final float HEAD_DOWN = 0.55f, ARM_UP = -1.15f;

@@ -57,15 +57,28 @@ final class PhotoViewer {
 		}
 	}
 
-	/** Roda: amplia (para cima) ou reduz, entre a foto inteira e {@link #MAX_ZOOM}x, em torno do centro do que está à vista. */
+	/**
+	 * Roda: amplia (para cima) ou reduz, entre a foto inteira e {@link #MAX_ZOOM}x, em torno do ponto do cursor (1.5) quando ele está sobre a
+	 * foto; senão, em torno do centro do que está à vista.
+	 */
 	void scroll(PhoneOS os, float amount) {
 		float next = (float) Math.max(1.0, Math.min(MAX_ZOOM, zoom * Math.pow(ZOOM_STEP, amount)));
 		if (Math.abs(next - zoom) < 1e-4f) {
 			return;
 		}
-		// Mantém o mesmo ponto da foto no centro: o deslocamento cresce (ou encolhe) junto com o zoom.
-		panX *= next / zoom;
-		panY *= next / zoom;
+		float k = next / zoom;
+		float[] p = os.scrollAnchor();
+		float[] b = box;
+		if (p != null && b != null && p[0] >= b[0] && p[0] <= b[0] + b[2] && p[1] >= b[1] && p[1] <= b[1] + b[3]) {
+			// O ponto da foto embaixo do cursor fica embaixo do cursor: pan' = d - (d - pan) * k, com d = cursor - centro da área.
+			float dx = p[0] - (b[0] + b[2] / 2f), dy = p[1] - (b[1] + b[3] / 2f);
+			panX = dx - (dx - panX) * k;
+			panY = dy - (dy - panY) * k;
+		} else {
+			// Mantém o mesmo ponto da foto no centro: o deslocamento cresce (ou encolhe) junto com o zoom.
+			panX *= k;
+			panY *= k;
+		}
 		zoom = next;
 		if (zoom <= 1.0001f) {
 			zoom = 1f;
@@ -101,6 +114,11 @@ final class PhotoViewer {
 		return zoom;
 	}
 
+	/** Deslocamento da foto ampliada {x, y} (testes). */
+	float[] pan() {
+		return new float[] {panX, panY};
+	}
+
 	long photoId() {
 		return photoId;
 	}
@@ -128,6 +146,9 @@ final class PhotoViewer {
 			}
 		}
 		drawInfoButton(g, os, boxX + boxW - 14, boxY + 12);
+		if (full != null) {
+			drawWallpaperButton(g, os, boxX + boxW - 36, boxY + 12);
+		}
 		if (infoOpen) {
 			drawInfo(g, os, boxX, boxY, boxW, boxH);
 		}
@@ -162,6 +183,31 @@ final class PhotoViewer {
 					os.deletePhoto(id);
 					onDelete.run();
 				}));
+	}
+
+	/** Botão redondo ao lado do "i" (1.5): usa a foto como papel de parede do celular (guardada neste computador). */
+	private void drawWallpaperButton(Graphics2D g, PhoneOS os, float cx, float cy) {
+		float r = 8f;
+		long id = photoId;
+		boolean down = host.hit("viewer-wallpaper", cx - r - 3, cy - r - 3, 2 * r + 6, 2 * r + 6, PhoneSound.BUTTON, () ->
+			// Pergunta antes: troca o papel de parede e a foto guardada (na mão, um clique sem querer não apaga a anterior).
+			os.confirm(Lang.t("handyphone.photo.wallpaper_confirm.title"), Lang.t("handyphone.photo.wallpaper_confirm.message"),
+				Lang.t("handyphone.photo.wallpaper_confirm.use"), false, () -> os.useAsWallpaper(id)));
+		g.setColor(new Color(0, 0, 0, down ? 170 : 120));
+		g.fill(new java.awt.geom.Ellipse2D.Float(cx - r, cy - r, 2 * r, 2 * r));
+		g.setColor(Color.WHITE);
+		g.setStroke(new java.awt.BasicStroke(1.1f));
+		g.draw(new java.awt.geom.Ellipse2D.Float(cx - r, cy - r, 2 * r, 2 * r));
+		// Um celular com uma montanha na tela.
+		g.draw(new RoundRectangle2D.Float(cx - 3.2f, cy - 5f, 6.4f, 10f, 2f, 2f));
+		java.awt.geom.Path2D m = new java.awt.geom.Path2D.Float();
+		m.moveTo(cx - 2.4f, cy + 3.2f);
+		m.lineTo(cx - 0.6f, cy + 0.4f);
+		m.lineTo(cx + 0.6f, cy + 1.8f);
+		m.lineTo(cx + 1.4f, cy + 0.9f);
+		m.lineTo(cx + 2.4f, cy + 3.2f);
+		m.closePath();
+		g.fill(m);
 	}
 
 	/** Botão "i" redondo no canto da foto: abre e fecha o painel de informações. */

@@ -50,7 +50,6 @@ final class FlatTheme extends Theme {
 	private static final Color COBALT = new Color(0x2B6BE4);
 	private static final Color INK = new Color(0x25272C);
 
-	private BufferedImage wallpaper;
 
 	@Override
 	String id() {
@@ -166,7 +165,7 @@ final class FlatTheme extends Theme {
 		float u = clamp01(os.unlock.f());
 		float a = clamp01(os.appOpen.f());
 
-		drawWallpaper(g, pixelScale);
+		drawWallpaper(g, os, pixelScale);
 		if (!homeCovered(os, a)) {
 			if (u > 0.001f) {
 				drawHome(g, os, u);
@@ -179,6 +178,7 @@ final class FlatTheme extends Theme {
 			drawApp(g, os, os.apps.get(os.openApp), a);
 		}
 		drawStatusBar(g, os, a);
+		os.drawGarland(g, SX + 2, SY + STATUS_H + 1f, SW - 4, a);
 		g.setClip(oldClip);
 	}
 
@@ -204,47 +204,36 @@ final class FlatTheme extends Theme {
 		g.draw(key);
 	}
 
-	private void drawWallpaper(Graphics2D g, float pixelScale) {
-		int w = Math.round(FACE_W * pixelScale), h = Math.round(FACE_H * pixelScale);
-		if (wallpaper == null || wallpaper.getWidth() != w) {
-			wallpaper = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
-			Graphics2D wg = wallpaper.createGraphics();
-			wg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-			wg.scale(pixelScale, pixelScale);
-			wg.setPaint(new GradientPaint(SX, SY, new Color(0x6FAFAE), SX + SW, SY + SH, new Color(0xB9C6B4)));
-			wg.fillRect(0, 0, FACE_W, FACE_H);
-			wg.setPaint(new RadialGradientPaint(SX + SW * 0.15f, SY + SH * 0.3f, 190, new float[] {0f, 1f},
-				new Color[] {new Color(70, 150, 160, 150), new Color(70, 150, 160, 0)}));
-			wg.fillRect(0, 0, FACE_W, FACE_H);
-			wg.setPaint(new RadialGradientPaint(SX + SW * 0.9f, SY + SH * 0.5f, 170, new float[] {0f, 1f},
-				new Color[] {new Color(214, 208, 180, 150), new Color(214, 208, 180, 0)}));
-			wg.fillRect(0, 0, FACE_W, FACE_H);
-			// Lâminas geométricas escuras no canto, com um filete dourado.
-			Path2D back = new Path2D.Float();
-			back.moveTo(SX + SW * 0.42f, SY + SH);
-			back.lineTo(SX + SW, SY + SH * 0.80f);
-			back.lineTo(SX + SW, SY + SH);
-			back.closePath();
-			wg.setColor(new Color(0x2B3A52));
-			wg.fill(back);
-			Path2D front = new Path2D.Float();
-			front.moveTo(SX, SY + SH * 0.93f);
-			front.lineTo(SX + SW * 0.66f, SY + SH * 0.865f);
-			front.lineTo(SX + SW, SY + SH * 0.94f);
-			front.lineTo(SX + SW, SY + SH);
-			front.lineTo(SX, SY + SH);
-			front.closePath();
-			wg.setColor(new Color(0x1A2436));
-			wg.fill(front);
-			wg.setStroke(new BasicStroke(0.8f));
-			wg.setColor(new Color(0xCDAA63));
-			wg.draw(new Line2D.Float(SX + SW * 0.42f, SY + SH, SX + SW, SY + SH * 0.80f));
-			wg.dispose();
-		}
-		AffineTransform t = g.getTransform();
-		g.scale(1 / pixelScale, 1 / pixelScale);
-		g.drawImage(wallpaper, 0, 0, null);
-		g.setTransform(t);
+	@Override
+	void paintDefaultWallpaper(Graphics2D wg) {
+		wg.setPaint(new GradientPaint(SX, SY, new Color(0x6FAFAE), SX + SW, SY + SH, new Color(0xB9C6B4)));
+		wg.fillRect(0, 0, FACE_W, FACE_H);
+		wg.setPaint(new RadialGradientPaint(SX + SW * 0.15f, SY + SH * 0.3f, 190, new float[] {0f, 1f},
+			new Color[] {new Color(70, 150, 160, 150), new Color(70, 150, 160, 0)}));
+		wg.fillRect(0, 0, FACE_W, FACE_H);
+		wg.setPaint(new RadialGradientPaint(SX + SW * 0.9f, SY + SH * 0.5f, 170, new float[] {0f, 1f},
+			new Color[] {new Color(214, 208, 180, 150), new Color(214, 208, 180, 0)}));
+		wg.fillRect(0, 0, FACE_W, FACE_H);
+		// Lâminas geométricas escuras no canto, com um filete dourado.
+		Path2D back = new Path2D.Float();
+		back.moveTo(SX + SW * 0.42f, SY + SH);
+		back.lineTo(SX + SW, SY + SH * 0.80f);
+		back.lineTo(SX + SW, SY + SH);
+		back.closePath();
+		wg.setColor(new Color(0x2B3A52));
+		wg.fill(back);
+		Path2D front = new Path2D.Float();
+		front.moveTo(SX, SY + SH * 0.93f);
+		front.lineTo(SX + SW * 0.66f, SY + SH * 0.865f);
+		front.lineTo(SX + SW, SY + SH * 0.94f);
+		front.lineTo(SX + SW, SY + SH);
+		front.lineTo(SX, SY + SH);
+		front.closePath();
+		wg.setColor(new Color(0x1A2436));
+		wg.fill(front);
+		wg.setStroke(new BasicStroke(0.8f));
+		wg.setColor(new Color(0xCDAA63));
+		wg.draw(new Line2D.Float(SX + SW * 0.42f, SY + SH, SX + SW, SY + SH * 0.80f));
 	}
 
 	/** Barra de status transparente: branca sobre o papel de parede, cinza dentro dos apps. */

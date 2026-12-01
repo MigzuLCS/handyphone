@@ -25,7 +25,7 @@ import java.util.Set;
 
 /** App Mensagens: lista de conversas, nova conversa, novo grupo e a conversa em si. */
 final class MessagesApp extends AppContent {
-	private enum View { LIST, NEW, GROUP, CHAT, PHOTO }
+	private enum View { LIST, NEW, GROUP, CHAT, PHOTO, INFO, ADD, CLIP }
 
 	private static final float MARGIN = 8f, ROW_H = 34f;
 
@@ -37,7 +37,13 @@ final class MessagesApp extends AppContent {
 	private final Field groupTitle = new Field(24, false);
 	private final Field input = new Field(256, false);
 	private final Set<String> groupPick = new LinkedHashSet<>();
+	/** Grupos (1.5): nome novo (Informações do grupo) e número digitado para convidar. */
+	private final Field renameField = new Field(24, false);
+	private final Field addNumber = new Field(9, true);
+	/** Altura de um convite no topo da lista. */
+	private static final float INVITE_H = 50f;
 	private final PhotoViewer viewer = new PhotoViewer(this);
+	private final ClipViewer clipViewer = new ClipViewer(this);
 	/** O menu do botão de localização (minha localização / ponto no mapa) está aberto. */
 	private boolean locationMenu;
 	private static final float LOC_H = 40f;
@@ -59,7 +65,7 @@ final class MessagesApp extends AppContent {
 			case NEW -> newNumber;
 			case GROUP -> groupTitle;
 			case CHAT -> input;
-			case LIST, PHOTO -> null;
+			case LIST, PHOTO, INFO, ADD, CLIP -> null;
 		};
 	}
 
@@ -107,7 +113,14 @@ final class MessagesApp extends AppContent {
 		if (view == View.LIST) {
 			return false;
 		}
-		show(view == View.PHOTO ? View.CHAT : View.LIST);
+		if (view == View.CLIP) {
+			os.closeClip();
+		}
+		show(switch (view) {
+			case PHOTO, INFO, CLIP -> View.CHAT;
+			case ADD -> View.INFO;
+			default -> View.LIST;
+		});
 		return true;
 	}
 
@@ -163,6 +176,12 @@ final class MessagesApp extends AppContent {
 				case CHAT -> send(os);
 				case NEW -> openNew(os);
 				case GROUP -> createGroup(os);
+				case INFO -> {
+					if (focus == renameField) {
+						rename(os);
+					}
+				}
+				case ADD -> addTyped(os);
 				default -> { }
 			}
 		}
@@ -195,6 +214,194 @@ final class MessagesApp extends AppContent {
 		}
 	}
 
+	// ------------------------------------------------------------------ grupos (1.5)
+
+	/** Abre Informações do grupo (pede ao servidor os membros e convidados). */
+	private void openInfo(PhoneOS os, Conversation c) {
+		renameField.set(c.title);
+		pickScroll = 0;
+		os.backend.groupInfo(c.id);
+		show(View.INFO);
+	}
+
+	private void rename(PhoneOS os) {
+		Conversation c = os.data.conversation(chatId);
+		String title = renameField.value();
+		if (c == null || title.isEmpty() || title.equals(c.title)) {
+			return;
+		}
+		os.backend.groupRename(c.id, title);
+		focus = null;
+		os.playSound(PhoneSound.BUTTON);
+	}
+
+	private void addTyped(PhoneOS os) {
+		String number = addNumber.value();
+		if (!number.isEmpty()) {
+			groupPick.add(number);
+			addNumber.set("");
+		}
+	}
+
+	private void sendInvites(PhoneOS os) {
+		addTyped(os);
+		if (groupPick.isEmpty()) {
+			os.notify(Lang.t("handyphone.app.messages"), Lang.t("handyphone.messages.group_contacts_missing"), -1);
+			return;
+		}
+		os.backend.groupInvite(chatId, new ArrayList<>(groupPick));
+		os.backend.groupInfo(chatId);
+		groupPick.clear();
+		os.notify(Lang.t("handyphone.app.messages"), Lang.t("handyphone.messages.add.sent"), -1);
+		show(View.INFO);
+	}
+
+	/** Um convite no topo da lista: o grupo, quem convidou e os botões Recusar e Aceitar. */
+	private void drawInvite(Graphics2D g, PhoneOS os, PhoneData.Invite inv, float rx, float ry, float rw, float clipTop, Color accent) {
+		g.setColor(Color.WHITE);
+		g.fill(new RoundRectangle2D.Float(rx, ry, rw, INVITE_H - 3, 8, 8));
+		g.setStroke(new BasicStroke(1f));
+		g.setColor(Ui.alpha(accent, 140));
+		g.draw(new RoundRectangle2D.Float(rx, ry, rw, INVITE_H - 3, 8, 8));
+		avatar(g, "g" + inv.conversation(), "#", rx + 15, ry + 15, 9.5f);
+		g.setColor(INK);
+		g.setFont(Ui.font(Font.BOLD, 9f));
+		Ui.text(g, fit(g, inv.title(), rw - 36), rx + 30, ry + 12.5f);
+		g.setColor(MUTED);
+		g.setFont(Ui.font(Font.PLAIN, 7.2f));
+		Ui.text(g, fit(g, Lang.t("handyphone.messages.invite.from", os.data.displayName(inv.inviter())), rw - 36), rx + 30, ry + 22.5f);
+		float bw = (rw - 36 - 4) / 2f, by = ry + 28, bh = 15;
+		if (by >= clipTop - 2) {
+			long id = inv.conversation();
+			button(g, "invite:decline:" + id, Lang.t("handyphone.messages.invite.decline"), rx + 30, by, bw, bh, new Color(0x9096A3), () -> {
+				os.backend.groupAnswer(id, false);
+				os.data.invites.removeIf(i -> i.conversation() == id);
+			});
+			button(g, "invite:accept:" + id, Lang.t("handyphone.messages.invite.accept"), rx + 30 + bw + 4, by, bw, bh, accent, () -> {
+				os.backend.groupAnswer(id, true);
+				os.data.invites.removeIf(i -> i.conversation() == id);
+				os.playSound(PhoneSound.GROUP_CREATED);
+			});
+		}
+	}
+
+	private void drawInfo(Graphics2D g, PhoneOS os, float x, float y, float w, float h, Color accent) {
+		Conversation c = os.data.conversation(chatId);
+		float rx = x + MARGIN, rw = w - 2 * MARGIN;
+		if (c == null) {
+			show(View.LIST);
+			return;
+		}
+		PhoneData.GroupInfo info = os.data.groupInfo != null && os.data.groupInfo.conversation() == c.id ? os.data.groupInfo : null;
+		float top = y, viewH = h;
+		Shape oldClip = g.getClip();
+		g.clip(new Rectangle2D.Float(x, top, w, viewH));
+		float cy = top + 6 - pickScroll;
+		if (info != null && info.manage() && os.avatarsAvailable()) {
+			hit("group_avatar", x + w / 2f - 18, cy, 36, 36, PhoneSound.BUTTON, () -> os.startAvatarPick(dev.migzu.handyphone.net.PhonePayloads.AVATAR_GROUP, c.id));
+		}
+		avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_GROUP, String.valueOf(c.id), "g" + c.id, "#", x + w / 2f, cy + 18, 16);
+		if (info != null && info.manage() && os.avatarsAvailable()) {
+			g.setColor(Color.WHITE);
+			g.fill(new Ellipse2D.Float(x + w / 2f + 8, cy + 26, 10, 10));
+			g.setColor(accent);
+			g.fill(new RoundRectangle2D.Float(x + w / 2f + 10, cy + 28.6f, 6, 4.6f, 1.2f, 1.2f));
+		}
+		g.setColor(INK);
+		g.setFont(Ui.font(Font.BOLD, 11f));
+		Ui.centered(g, fit(g, c.title, rw), x + w / 2f, cy + 50);
+		g.setColor(MUTED);
+		g.setFont(Ui.font(Font.PLAIN, 7.4f));
+		Ui.centered(g, Lang.t("handyphone.messages.info.title"), x + w / 2f, cy + 61);
+		cy += 70;
+		if (info == null) {
+			Ui.centered(g, Lang.t("handyphone.messages.info.loading"), x + w / 2f, cy + 14);
+			g.setClip(oldClip);
+			return;
+		}
+		if (info.manage()) {
+			float sw = 52;
+			field(g, os, "rename", renameField, Lang.t("handyphone.messages.group.name_hint"), rx, cy, rw - sw - 4, 20, accent);
+			button(g, "rename:save", Lang.t("handyphone.messages.info.rename"), rx + rw - sw, cy, sw, 20, accent, () -> rename(os));
+			cy += 26;
+			button(g, "info:add", Lang.t("handyphone.messages.info.add"), rx, cy, rw, 22, Ui.shade(accent, 0.85f), () -> {
+				groupPick.clear();
+				addNumber.set("");
+				pickScroll = 0;
+				show(View.ADD);
+			});
+			cy += 30;
+		}
+		cy = infoSection(g, os, Lang.t("handyphone.messages.info.members", String.valueOf(info.members().size())), info.members(), info.owner(), false,
+			rx, cy, rw, accent);
+		if (!info.pending().isEmpty()) {
+			cy = infoSection(g, os, Lang.t("handyphone.messages.info.pending", String.valueOf(info.pending().size())), info.pending(), "", true,
+				rx, cy + 6, rw, accent);
+		}
+		pickMaxScroll = Math.max(0, cy + pickScroll - top - viewH + 8);
+		g.setClip(oldClip);
+	}
+
+	private float infoSection(Graphics2D g, PhoneOS os, String label, List<String> numbers, String owner, boolean pending, float rx, float cy, float rw,
+		Color accent) {
+		g.setColor(MUTED);
+		g.setFont(Ui.font(Font.BOLD, 7.2f));
+		Ui.text(g, label, rx + 2, cy + 8);
+		cy += 12;
+		float rowH = 24;
+		for (String n : numbers) {
+			g.setColor(Color.WHITE);
+			g.fill(new RoundRectangle2D.Float(rx, cy, rw, rowH - 2, 8, 8));
+			boolean me = n.equals(os.data.number);
+			String name = me ? Lang.t("handyphone.messages.info.you") : os.data.displayName(n);
+			avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, n, n, name, rx + 12, cy + rowH / 2f - 1, 7.5f);
+			g.setColor(pending ? MUTED : INK);
+			g.setFont(Ui.font(Font.BOLD, 8.4f));
+			float tagW = 0;
+			if (n.equals(owner)) {
+				String tag = Lang.t("handyphone.messages.info.owner");
+				g.setFont(Ui.font(Font.BOLD, 6.6f));
+				tagW = Ui.textWidth(g, tag) + 8;
+				g.setColor(Ui.alpha(accent, 40));
+				g.fill(new RoundRectangle2D.Float(rx + rw - 6 - tagW, cy + 5, tagW, 12, 12, 12));
+				g.setColor(accent);
+				Ui.centered(g, tag, rx + rw - 6 - tagW / 2f, cy + 13.4f);
+				g.setFont(Ui.font(Font.BOLD, 8.4f));
+				g.setColor(INK);
+			}
+			Ui.text(g, fit(g, name, rw - 40 - tagW), rx + 24, cy + (pending ? 11 : 14.5f));
+			if (pending) {
+				g.setColor(MUTED);
+				g.setFont(Ui.font(Font.PLAIN, 6.6f));
+				Ui.text(g, Lang.t("handyphone.messages.info.waiting"), rx + 24, cy + 19);
+			}
+			cy += rowH;
+		}
+		return cy;
+	}
+
+	private void drawAdd(Graphics2D g, PhoneOS os, float x, float y, float w, float h, Color accent) {
+		float rx = x + MARGIN, rw = w - 2 * MARGIN;
+		g.setColor(INK);
+		g.setFont(Ui.font(Font.BOLD, 10.5f));
+		Ui.text(g, Lang.t("handyphone.messages.add.title"), rx + 2, y + 18);
+		float bw = 24;
+		field(g, os, "add:number", addNumber, Lang.t("handyphone.messages.new.number_hint"), rx, y + 26, rw - bw - 4, 20, accent);
+		button(g, "add:plus", "+", rx + rw - bw, y + 26, bw, 20, accent, () -> addTyped(os));
+		g.setColor(MUTED);
+		g.setFont(Ui.font(Font.BOLD, 7.2f));
+		Ui.text(g, Lang.t("handyphone.messages.group.members", Integer.toString(groupPick.size())), rx + 2, y + 62);
+		Set<String> hide = new java.util.HashSet<>();
+		PhoneData.GroupInfo info = os.data.groupInfo;
+		if (info != null && info.conversation() == chatId) {
+			hide.addAll(info.members());
+			hide.addAll(info.pending());
+		}
+		drawContactPicker(g, os, x, y + 68, w, h - 68 - 30, accent, true, hide);
+		button(g, "add:invite", Lang.t("handyphone.messages.add.invite", Integer.toString(groupPick.size())), rx, y + h - 26, rw, 22, accent,
+			() -> sendInvites(os));
+	}
+
 	// ------------------------------------------------------------------ desenho
 
 	@Override
@@ -206,8 +413,11 @@ final class MessagesApp extends AppContent {
 			case LIST -> drawList(g, os, x, y, w, h, accent);
 			case NEW -> drawNew(g, os, x, y, w, h, accent);
 			case GROUP -> drawGroup(g, os, x, y, w, h, accent);
+			case INFO -> drawInfo(g, os, x, y, w, h, accent);
+			case ADD -> drawAdd(g, os, x, y, w, h, accent);
 			case CHAT -> drawChat(g, os, x, y, w, h, accent);
 			case PHOTO -> viewer.draw(g, os, x, y, w, h, accent, () -> os.forwardPhoto(viewer.photoId()), () -> show(View.CHAT));
+			case CLIP -> clipViewer.draw(g, os, x, y, w, h, accent, () -> show(View.CHAT));
 		}
 	}
 
@@ -227,11 +437,22 @@ final class MessagesApp extends AppContent {
 
 		float top = y + 34, viewH = h - 34;
 		List<Conversation> list = os.data.conversations;
-		listMaxScroll = Math.max(0, list.size() * ROW_H - viewH);
+		List<PhoneData.Invite> invites = os.data.invites;
+		float invH = invites.size() * INVITE_H;
+		listMaxScroll = Math.max(0, invH + list.size() * ROW_H - viewH);
 		listScroll = Math.max(0, Math.min(listScroll, listMaxScroll));
 		Shape oldClip = g.getClip();
 		g.clip(new Rectangle2D.Float(x, top, w, viewH));
-		if (list.isEmpty()) {
+		// Convites (1.5) no topo: o grupo só aparece depois de aceitar.
+		for (int k = 0; k < invites.size(); k++) {
+			float ry = top + k * INVITE_H - listScroll;
+			if (ry + INVITE_H < top || ry > top + viewH) {
+				continue;
+			}
+			drawInvite(g, os, invites.get(k), rx, ry, rw, top, accent);
+		}
+		top += invH;
+		if (list.isEmpty() && invites.isEmpty()) {
 			g.setColor(MUTED);
 			g.setFont(Ui.font(Font.PLAIN, 8.6f));
 			if (os.data.number.isEmpty()) {
@@ -245,10 +466,11 @@ final class MessagesApp extends AppContent {
 		for (int i = 0; i < list.size(); i++) {
 			Conversation c = list.get(i);
 			float ry = top + i * ROW_H - listScroll;
-			if (ry + ROW_H < top || ry > top + viewH) {
+			float clipTop = top - invH;
+			if (ry + ROW_H < clipTop || ry > clipTop + viewH) {
 				continue;
 			}
-			boolean down = hit("conv:" + c.id, rx, Math.max(ry, top), rw, ROW_H - 2, () -> {
+			boolean down = hit("conv:" + c.id, rx, Math.max(ry, clipTop), rw, ROW_H - 2, () -> {
 				showChat(c.id);
 				os.openConversation(c.id);
 				c.unread = 0;
@@ -256,7 +478,7 @@ final class MessagesApp extends AppContent {
 			g.setColor(down ? PRESSED : Color.WHITE);
 			g.fill(new RoundRectangle2D.Float(rx, ry, rw, ROW_H - 2, 8, 8));
 			String title = os.data.titleOf(c);
-			avatar(g, c.group ? "g" + c.id : String.valueOf(os.data.peerOf(c)), c.group ? "#" : title, rx + 15, ry + ROW_H / 2f - 1, 10.5f);
+			avatar(g, os, c.group ? dev.migzu.handyphone.net.PhonePayloads.AVATAR_GROUP : dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, c.group ? String.valueOf(c.id) : String.valueOf(os.data.peerOf(c)), c.group ? "g" + c.id : String.valueOf(os.data.peerOf(c)), c.group ? "#" : title, rx + 15, ry + ROW_H / 2f - 1, 10.5f);
 
 			g.setFont(Ui.font(Font.PLAIN, 6.6f));
 			String when = c.lastTime > 0 ? shortTime(c.lastTime) : "";
@@ -314,8 +536,14 @@ final class MessagesApp extends AppContent {
 
 	/** Lista de contatos para tocar: abre a conversa, ou marca/desmarca para um grupo. */
 	private void drawContactPicker(Graphics2D g, PhoneOS os, float x, float top, float w, float viewH, Color accent, boolean multi) {
+		drawContactPicker(g, os, x, top, w, viewH, accent, multi, Set.of());
+	}
+
+	/** Igual, sem os números de {@code hide} (Adicionar pessoas: quem já está no grupo ou já foi convidado). */
+	private void drawContactPicker(Graphics2D g, PhoneOS os, float x, float top, float w, float viewH, Color accent, boolean multi, Set<String> hide) {
 		float rx = x + MARGIN, rw = w - 2 * MARGIN, rowH = 24;
-		Map<String, String> contacts = os.data.contacts;
+		Map<String, String> contacts = new java.util.LinkedHashMap<>(os.data.contacts);
+		contacts.keySet().removeAll(hide);
 		pickMaxScroll = Math.max(0, contacts.size() * rowH - viewH);
 		pickScroll = Math.max(0, Math.min(pickScroll, pickMaxScroll));
 		Shape oldClip = g.getClip();
@@ -342,7 +570,7 @@ final class MessagesApp extends AppContent {
 			});
 			g.setColor(down ? PRESSED : Color.WHITE);
 			g.fill(new RoundRectangle2D.Float(rx, ry, rw, rowH - 2, 8, 8));
-			avatar(g, num, contact.getValue(), rx + 12, ry + rowH / 2f - 1, 7.5f);
+			avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, num, num, contact.getValue(), rx + 12, ry + rowH / 2f - 1, 7.5f);
 			g.setColor(INK);
 			g.setFont(Ui.font(Font.BOLD, 8.6f));
 			Ui.text(g, fit(g, contact.getValue(), rw - 50), rx + 24, ry + 14.5f);
@@ -367,6 +595,28 @@ final class MessagesApp extends AppContent {
 		g.setClip(oldClip);
 	}
 
+	/** A mensagem abre uma sequência (a anterior é de outra pessoa, do sistema, ou não existe)? Só ela leva nome e foto no grupo. */
+	private static boolean firstOfRun(Conversation c, int i) {
+		return i == 0 || !joined(c, i - 1);
+	}
+
+	/** Mensagens seguidas da mesma pessoa com menos de 10 min entre elas formam um bloco: coladas, e a hora só na última. */
+	private static final long JOIN_MS = 10 * 60_000L;
+
+	/** A mensagem {@code i} se junta à seguinte (mesmo remetente, nenhuma do sistema, menos de 10 min)? */
+	private static boolean joined(Conversation c, int i) {
+		if (i + 1 >= c.messages.size()) {
+			return false;
+		}
+		Message m = c.messages.get(i), next = c.messages.get(i + 1);
+		return !m.system() && !next.system() && m.sender().equals(next.sender()) && next.time() - m.time() < JOIN_MS;
+	}
+
+	/** O espaço abaixo da bolha: a linha da hora (9) no fim do bloco, um respiro (2,5) dentro dele. */
+	private static float gapBelow(Conversation c, int i) {
+		return joined(c, i) ? 2.5f : 9;
+	}
+
 	private void drawChat(Graphics2D g, PhoneOS os, float x, float y, float w, float h, Color accent) {
 		Conversation c = os.data.conversation(chatId);
 		float headH = 20, inputH = 26;
@@ -382,8 +632,11 @@ final class MessagesApp extends AppContent {
 		g.setFont(textFont);
 		List<List<String>> wrapped = new ArrayList<>();
 		float total = 6, photoW = Math.min(maxBubble - 5, 96f);
-		for (Message m : c.messages) {
-			boolean named = c.group && !m.sender().equals(os.data.number);
+		// Grupo: a foto de quem mandou fica à esquerda da bolha, só na primeira de uma sequência da mesma pessoa (o nome também).
+		float avR = 6.5f, gutter = c.group ? 2 * avR + 3 : 0;
+		for (int mi = 0; mi < c.messages.size(); mi++) {
+			Message m = c.messages.get(mi);
+			boolean named = c.group && !m.sender().equals(os.data.number) && firstOfRun(c, mi);
 			if (m.system()) {
 				wrapped.add(List.of());
 				total += SYS_H;
@@ -391,17 +644,18 @@ final class MessagesApp extends AppContent {
 			}
 			if (m.loc() != null) {
 				wrapped.add(List.of());
-				total += LOC_H + 9 + (named ? 8 : 0);
+				total += LOC_H + gapBelow(c, mi) + (named ? 8 : 0);
 				continue;
 			}
 			if (m.photo() != 0) {
 				wrapped.add(List.of());
-				total += photoHeight(os, m.photo(), photoW) + 5 + 9 + (named ? 8 : 0);
+				total += photoHeight(os, m.photo(), photoW) + 5 + gapBelow(c, mi) + (named ? 8 : 0);
 				continue;
 			}
-			List<String> lines = wrap(g, m.text(), maxBubble - 2 * pad);
+			boolean other = c.group && !m.sender().equals(os.data.number);
+			List<String> lines = wrap(g, m.text(), maxBubble - (other ? gutter : 0) - 2 * pad);
 			wrapped.add(lines);
-			total += lines.size() * lineH + 2 * pad - 2 + 9 + (named ? 8 : 0);
+			total += lines.size() * lineH + 2 * pad - 2 + gapBelow(c, mi) + (named ? 8 : 0);
 		}
 		chatMaxScroll = Math.max(0, total - viewH);
 		chatScroll = Math.max(0, Math.min(chatScroll, chatMaxScroll));
@@ -420,12 +674,13 @@ final class MessagesApp extends AppContent {
 				continue;
 			}
 			List<String> lines = wrapped.get(i);
-			boolean mine = m.sender().equals(os.data.number), named = c.group && !mine, photo = m.photo() != 0, loc = m.loc() != null;
+			boolean mine = m.sender().equals(os.data.number), other = c.group && !mine, named = other && firstOfRun(c, i);
+			boolean photo = m.photo() != 0, loc = m.loc() != null;
 			float bh, bw, widest = 0, ph = photo ? photoHeight(os, m.photo(), photoW) : 0;
 			g.setFont(textFont);
 			if (loc) {
 				bh = LOC_H;
-				bw = Math.min(maxBubble, 118f);
+				bw = Math.min(maxBubble - (other ? gutter : 0), 118f);
 			} else if (photo) {
 				bh = ph + 5;
 				bw = photoW + 5;
@@ -436,8 +691,9 @@ final class MessagesApp extends AppContent {
 				}
 				bw = widest + 2 * pad;
 			}
-			float bx = mine ? x + w - MARGIN - bw : x + MARGIN;
-			float by = cursor - 9 - bh;
+			float bx = mine ? x + w - MARGIN - bw : x + MARGIN + (other ? gutter : 0);
+			boolean showTime = !joined(c, i);
+			float by = cursor - gapBelow(c, i) - bh;
 			if (by < bottom) {
 				g.setColor(mine ? accent : Color.WHITE);
 				g.fill(new RoundRectangle2D.Float(bx, by, bw, bh, 10, 10));
@@ -459,12 +715,16 @@ final class MessagesApp extends AppContent {
 				}
 				g.setColor(MUTED);
 				g.setFont(Ui.font(Font.PLAIN, 5.8f));
-				String when = shortTime(m.time());
-				Ui.text(g, when, mine ? x + w - MARGIN - Ui.textWidth(g, when) - 1 : bx + 1, by + bh + 6.6f);
+				if (showTime) {
+					String when = shortTime(m.time());
+					Ui.text(g, when, mine ? x + w - MARGIN - Ui.textWidth(g, when) - 1 : bx + 1, by + bh + 6.6f);
+				}
 				if (named) {
+					String name = os.data.displayName(m.sender());
 					g.setFont(Ui.font(Font.BOLD, 6.4f));
 					g.setColor(nameColor(m.sender()));
-					Ui.text(g, os.data.displayName(m.sender()), bx + 2, by - 2.4f);
+					Ui.text(g, name, bx + 2, by - 2.4f);
+					avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, m.sender(), m.sender(), name, x + MARGIN + avR, by + avR, avR);
 				}
 			}
 			cursor = by - (named ? 8 : 0);
@@ -498,9 +758,20 @@ final class MessagesApp extends AppContent {
 			});
 			right -= 20;
 		}
+		// A foto de perfil (ou a inicial) ao lado do nome: do grupo ou da outra pessoa.
+		float titleX = x + MARGIN;
+		if (c.group || peer != null) {
+			float ar = Math.min(7.5f, headH / 2f - 2.5f);
+			if (c.group) {
+				avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_GROUP, String.valueOf(c.id), "g" + c.id, "#", titleX + ar, y + headH / 2f, ar);
+			} else {
+				avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, peer, peer, title, titleX + ar, y + headH / 2f, ar);
+			}
+			titleX += 2 * ar + 5;
+		}
 		g.setColor(INK);
 		g.setFont(Ui.font(Font.BOLD, 9.2f));
-		Ui.text(g, fit(g, title, right - x - MARGIN - (unknown || blockedPeer ? 50 : c.group ? 58 : 0)), x + MARGIN, y + 13.4f);
+		Ui.text(g, fit(g, title, right - titleX - (unknown || blockedPeer ? 50 : c.group ? 58 : 0)), titleX, y + 13.4f);
 		if (c.group) {
 			g.setColor(MUTED);
 			g.setFont(Ui.font(Font.PLAIN, 6.6f));
@@ -562,12 +833,20 @@ final class MessagesApp extends AppContent {
 		String peer = os.data.peerOf(c);
 		boolean blocked = peer != null && os.data.isBlocked(peer);
 		String label = Lang.t(c.group ? "handyphone.messages.menu.leave" : blocked ? "handyphone.block.menu_unblock" : "handyphone.block.menu_block");
-		float mw = 112, mh = 26, mx = x + w - MARGIN - mw, my = y + headH + 2;
+		boolean info = c.group && os.data.groupsV2;
+		float mw = 120, mh = info ? 49 : 26, mx = x + w - MARGIN - mw, my = y + headH + 2;
 		g.setColor(new Color(0, 0, 0, 50));
 		g.fill(new RoundRectangle2D.Float(mx, my + 1.5f, mw, mh, 10, 10));
 		g.setColor(Color.WHITE);
 		g.fill(new RoundRectangle2D.Float(mx, my, mw, mh, 10, 10));
 		hit("menubg", mx, my, mw, mh, null, () -> { });
+		if (info) {
+			button(g, "menu:info", Lang.t("handyphone.messages.menu.info"), mx + 4, my + 3, mw - 8, 20, new Color(0x5B6170), () -> {
+				chatMenu = false;
+				openInfo(os, c);
+			});
+			my += 23;
+		}
 		button(g, "menuitem", label, mx + 4, my + 3, mw - 8, 20, c.group || !blocked ? new Color(0xD14336) : Ui.shade(new Color(0x1FAF38), 0.9f), () -> {
 			chatMenu = false;
 			if (c.group) {
@@ -662,8 +941,21 @@ final class MessagesApp extends AppContent {
 			g.setFont(Ui.font(Font.PLAIN, 7.2f));
 			Ui.centered(g, os.data.photos.isGone(m.photo()) ? Lang.t("handyphone.photo.deleted") : Lang.t("handyphone.loading"), x + w / 2f, y + h / 2f + 2.6f);
 		}
+		PhoneData.GalleryClip clip = os.data.clip(m.photo());
+		if (clip != null) {
+			// Clipe de vídeo (1.6): o mesmo balão, com o triângulo de tocar no meio e a duração.
+			ClipViewer.drawBigPlay(g, x + w / 2f, y + h / 2f);
+			GalleryApp.drawClipBadge(g, x, y, Math.min(w, h), clip.durationMs());
+		}
 		if (hitBottom - hitTop > 2 && !os.data.photos.isGone(m.photo())) {
-			hit("photo:" + m.seq(), x, hitTop, w, hitBottom - hitTop, PhoneSound.LIST_ITEM, () -> openPhoto(os, m.photo(), m.sender()));
+			hit("photo:" + m.seq(), x, hitTop, w, hitBottom - hitTop, PhoneSound.LIST_ITEM, () -> {
+				if (os.data.clip(m.photo()) != null) {
+					clipViewer.open(m.photo(), os, false);
+					show(View.CLIP);
+				} else {
+					openPhoto(os, m.photo(), m.sender());
+				}
+			});
 		}
 	}
 

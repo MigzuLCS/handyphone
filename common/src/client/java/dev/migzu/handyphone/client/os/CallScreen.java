@@ -89,7 +89,7 @@ final class CallScreen extends AppContent {
 		float avatarY = y + 96;
 		pulse(g, os, cx, avatarY, call.state == PhoneData.CALL_INCOMING || call.state == PhoneData.CALL_OUTGOING);
 		if (known) {
-			avatar(g, peer, name, cx, avatarY, 27);
+			avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, peer, peer, name, cx, avatarY, 27);
 		} else {
 			// Número que não é contato: um boneco no lugar da inicial (que seria só o primeiro dígito).
 			g.setColor(new Color(255, 255, 255, 60));

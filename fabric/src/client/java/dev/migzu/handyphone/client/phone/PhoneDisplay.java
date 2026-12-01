@@ -27,9 +27,12 @@ public final class PhoneDisplay {
 	public static final Identifier SCREEN_TEXTURE = HandyPhone.id("dynamic/phone_screen");
 	public static final Identifier BODY_TEXTURE = HandyPhone.id("dynamic/phone_body");
 	public static final Identifier BACK_TEXTURE = HandyPhone.id("dynamic/phone_back");
+	/** O quadro do clipe desenhado no vidro, por baixo do furo da tela (1.6, {@link PhoneOS.VideoSurface}). */
+	public static final Identifier VIDEO_TEXTURE = HandyPhone.id("dynamic/phone_video");
 	/** Cursor de mão (Ajustes > Destaque e cursor > Cursor), desenhado uma vez pela mesma arte da figurinha ({@code CursorArt}). */
+	/** Cursor de mão em pixels (1.5): aberta e fechada (botão apertado), com filtro sem suavizar (pixel nítido). */
 	public static final Identifier CURSOR_HAND_TEXTURE = HandyPhone.id("dynamic/phone_cursor_hand");
-	static final int CURSOR_HAND_PX = 64;
+	public static final Identifier CURSOR_FIST_TEXTURE = HandyPhone.id("dynamic/phone_cursor_fist");
 	private static final float PIXEL_SCALE = 2.5f;
 	public static final int WIDTH = Math.round(PhoneOS.FACE_W * PIXEL_SCALE);
 	public static final int HEIGHT = Math.round(PhoneOS.FACE_H * PIXEL_SCALE);
@@ -44,6 +47,19 @@ public final class PhoneDisplay {
 	private int[] spareFrame = new int[WIDTH * HEIGHT];
 	private volatile long lastRequestNanos;
 	private Thread worker;
+
+	// Vídeo no vidro (1.6): a área do vídeo anda junto com a imagem da tela em que o furo foi aberto (senão, rolando uma lista, o vídeo
+	// escorregaria um quadro dentro do furo); o quadro do clipe é convertido na thread de desenho e só subido aqui.
+	private PhoneOS.VideoSurface readySurface;
+	/** Thread de render: a área do vídeo da imagem da tela que está na textura agora. */
+	private PhoneOS.VideoSurface shownSurface;
+	private int[] readyVideo, spareVideo;
+	private int readyVideoW, readyVideoH;
+	private long readyVideoClip;
+	private LinearTexture video;
+	private int videoW, videoH;
+	/** Thread de render: de que clipe é o quadro na textura do vídeo (-1 = nenhum). */
+	private long videoClip = -1;
 
 	public PhoneDisplay(PhoneOS os) {
 		this.os = os;
@@ -134,8 +150,10 @@ public final class PhoneDisplay {
 			worker.start();
 		}
 		int[] frame;
+		PhoneOS.VideoSurface surface;
 		synchronized (frameLock) {
 			frame = readyFrame;
+			surface = readySurface;
 			readyFrame = null;
 		}
 		if (frame != null) {
@@ -143,10 +161,55 @@ public final class PhoneDisplay {
 			upload(screen, frame);
 			PhoneStats.displayUploadNanos += System.nanoTime() - t0;
 			PhoneStats.displayUploads++;
+			shownSurface = surface;
+			if (surface == null) {
+				videoClip = -1;
+			}
 			synchronized (frameLock) {
 				spareFrame = frame;
 			}
 		}
+		uploadVideo();
+	}
+
+	/** O quadro novo do clipe, se a thread de desenho deixou um (thread de render). */
+	private void uploadVideo() {
+		int[] px;
+		int w, h;
+		long clip;
+		synchronized (frameLock) {
+			px = readyVideo;
+			readyVideo = null;
+			w = readyVideoW;
+			h = readyVideoH;
+			clip = readyVideoClip;
+		}
+		if (px == null) {
+			return;
+		}
+		if (video == null || videoW != w || videoH != h) {
+			// O tamanho vem do clipe (320x180 na gravação; outro tamanho troca a textura, e o gerenciador fecha a antiga).
+			video = new LinearTexture("handyphone video", w, h);
+			videoW = w;
+			videoH = h;
+			Minecraft.getInstance().getTextureManager().register(VIDEO_TEXTURE, video);
+		}
+		upload(video, px);
+		videoClip = clip;
+		PhoneStats.videoUploads++;
+		synchronized (frameLock) {
+			spareVideo = px;
+		}
+	}
+
+	/** Thread de render: o vídeo a desenhar no vidro com a imagem da tela deste quadro, ou null. */
+	public PhoneOS.VideoSurface videoSurface() {
+		return shownSurface;
+	}
+
+	/** Thread de render: a textura do vídeo já tem um quadro do clipe de {@code surface} (senão, o furo sai preto). */
+	public boolean videoReady(PhoneOS.VideoSurface surface) {
+		return surface != null && videoClip == surface.clipId();
 	}
 
 	// Modo de gravação das cenas (PhoneClock.VIRTUAL): sem thread própria; a tela é desenhada aqui mesmo, na thread de render, com o tempo
@@ -183,13 +246,20 @@ public final class PhoneDisplay {
 		body = new LinearTexture("handyphone body", WIDTH, HEIGHT);
 		Minecraft.getInstance().getTextureManager().register(SCREEN_TEXTURE, screen);
 		Minecraft.getInstance().getTextureManager().register(BODY_TEXTURE, body);
+		// Vídeo no vidro só com a thread de desenho (na gravação das cenas o quadro vai na imagem, no tempo virtual).
+		synchronized (os) {
+			os.setVideoOnGlass(!PhoneClock.VIRTUAL);
+		}
 		back = new LinearTexture("handyphone back", WIDTH, HEIGHT);
 		Minecraft.getInstance().getTextureManager().register(BACK_TEXTURE, back);
-		LinearTexture hand = new LinearTexture("handyphone cursor hand", CURSOR_HAND_PX, CURSOR_HAND_PX);
-		Minecraft.getInstance().getTextureManager().register(CURSOR_HAND_TEXTURE, hand);
-		int[] handPx = ((DataBufferInt) dev.migzu.handyphone.client.os.CursorArt.handImage(CURSOR_HAND_PX).getRaster().getDataBuffer()).getData();
-		toAbgr(handPx, handPx);
-		upload(hand, handPx);
+		for (boolean closed : new boolean[] {false, true}) {
+			BufferedImage art = dev.migzu.handyphone.client.os.CursorArt.pixelHandImage(closed);
+			NearestTexture tex = new NearestTexture(closed ? "handyphone cursor fist" : "handyphone cursor hand", art.getWidth(), art.getHeight());
+			Minecraft.getInstance().getTextureManager().register(closed ? CURSOR_FIST_TEXTURE : CURSOR_HAND_TEXTURE, tex);
+			int[] artPx = art.getRGB(0, 0, art.getWidth(), art.getHeight(), null, 0, art.getWidth());
+			toAbgr(artPx, artPx);
+			upload(tex, artPx);
+		}
 
 		// Textura toda branca: a malha do corpo usa só a cor dos vértices.
 		int[] white = new int[WIDTH * HEIGHT];
@@ -252,6 +322,8 @@ public final class PhoneDisplay {
 		int[] src = ((DataBufferInt) img.getRaster().getDataBuffer()).getData();
 		long last = System.nanoTime();
 		boolean first = true;
+		PhoneOS.VideoSurface surface = null;
+		BufferedImage lastVideo = null;
 		try {
 			while (System.nanoTime() - lastRequestNanos < 3_000_000_000L) {
 				long start = System.nanoTime();
@@ -270,7 +342,33 @@ public final class PhoneDisplay {
 						PhoneStats.displayDraws++;
 						drew = true;
 						first = false;
+						surface = os.videoSurface();
 					}
+				}
+				// O quadro do clipe da vez (o decodificador troca a imagem a cada quadro): convertido aqui, subido pela thread de render.
+				// Antes de publicar a imagem da tela: a tela com o furo nunca chega sem o quadro (o furo sairia preto por um quadro do jogo).
+				BufferedImage clipFrame = surface != null ? surface.frames().get() : null;
+				if (clipFrame != null && clipFrame != lastVideo) {
+					lastVideo = clipFrame;
+					int w = clipFrame.getWidth(), h = clipFrame.getHeight();
+					int[] px;
+					synchronized (frameLock) {
+						px = spareVideo != null && spareVideo.length == w * h ? spareVideo : new int[w * h];
+						spareVideo = null;
+					}
+					clipFrame.getRGB(0, 0, w, h, px, 0, w);
+					toAbgr(px, px);
+					synchronized (frameLock) {
+						if (readyVideo != null && readyVideo.length == w * h) {
+							spareVideo = readyVideo;
+						}
+						readyVideo = px;
+						readyVideoW = w;
+						readyVideoH = h;
+						readyVideoClip = surface.clipId();
+					}
+				} else if (clipFrame == null) {
+					lastVideo = null;
 				}
 				if (drew) {
 					int[] out;
@@ -284,6 +382,7 @@ public final class PhoneDisplay {
 							spareFrame = readyFrame;
 						}
 						readyFrame = out;
+						readySurface = surface;
 					}
 				}
 				long sleepMs = 16 - (System.nanoTime() - start) / 1_000_000L;
@@ -307,6 +406,14 @@ public final class PhoneDisplay {
 		NativeImage pixels = texture.getPixels();
 		MemoryUtil.memIntBuffer(pixels.getPointer(), abgr.length).put(abgr, 0, abgr.length);
 		texture.upload();
+	}
+
+	/** Textura com pixels nítidos (sem suavizar): a mão em pixels do cursor. */
+	private static final class NearestTexture extends DynamicTexture {
+		NearestTexture(String label, int width, int height) {
+			super(label, width, height, true);
+			this.sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+		}
 	}
 
 	private static final class LinearTexture extends DynamicTexture {

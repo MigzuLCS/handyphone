@@ -307,7 +307,7 @@ final class PhoneApp extends AppContent {
 			String num = contact.getKey();
 			g.setColor(Color.WHITE);
 			g.fill(new RoundRectangle2D.Float(rx, ry, rw, ROW_H - 2, 8, 8));
-			avatar(g, num, contact.getValue(), rx + 14, ry + ROW_H / 2f - 1, 9);
+			avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, num, num, contact.getValue(), rx + 14, ry + ROW_H / 2f - 1, 9);
 			g.setColor(INK);
 			g.setFont(Ui.font(Font.BOLD, 9.2f));
 			Ui.text(g, fit(g, contact.getValue(), rw - 66), rx + 28, ry + 12.5f);

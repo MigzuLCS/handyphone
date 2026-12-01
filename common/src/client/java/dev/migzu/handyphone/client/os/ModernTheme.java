@@ -46,7 +46,6 @@ final class ModernTheme extends Theme {
 	private static final float APP_BODY_TOP = 64f;
 
 
-	private BufferedImage wallpaper;
 
 	@Override
 	String id() {
@@ -155,7 +154,7 @@ final class ModernTheme extends Theme {
 		float u = clamp01(os.unlock.f());
 		float a = os.appOpen.f();
 
-		drawWallpaper(g, pixelScale);
+		drawWallpaper(g, os, pixelScale);
 		if (!homeCovered(os, a)) {
 			if (u < 0.999f) {
 				drawLock(g, os, u);
@@ -168,6 +167,7 @@ final class ModernTheme extends Theme {
 			drawApp(g, os, os.apps.get(os.openApp), a);
 		}
 		drawStatusBar(g, os, u, a);
+		os.drawGarland(g, SX + 14, SY + 26f, SW - 28, a);
 
 		// Ilha / câmera frontal
 		g.setColor(Color.BLACK);
@@ -189,26 +189,15 @@ final class ModernTheme extends Theme {
 		g.setClip(oldClip);
 	}
 
-	private void drawWallpaper(Graphics2D g, float pixelScale) {
-		int w = Math.round(FACE_W * pixelScale), h = Math.round(FACE_H * pixelScale);
-		if (wallpaper == null || wallpaper.getWidth() != w) {
-			wallpaper = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
-			Graphics2D wg = wallpaper.createGraphics();
-			wg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-			wg.scale(pixelScale, pixelScale);
-			wg.setPaint(new GradientPaint(0, 0, new Color(0x0B1026), 0, FACE_H, new Color(0x2A0F3F)));
-			wg.fillRect(0, 0, FACE_W, FACE_H);
-			blob(wg, 150, 70, 170, new Color(0x3D5AFE));
-			blob(wg, 20, 190, 190, new Color(0xD500F9));
-			blob(wg, 170, 330, 200, new Color(0xFF6D3A));
-			blob(wg, 40, 390, 150, new Color(0xFFC53D));
-			blob(wg, 70, 30, 120, new Color(0x00E5FF));
-			wg.dispose();
-		}
-		AffineTransform t = g.getTransform();
-		g.scale(1 / pixelScale, 1 / pixelScale);
-		g.drawImage(wallpaper, 0, 0, null);
-		g.setTransform(t);
+	@Override
+	void paintDefaultWallpaper(Graphics2D wg) {
+		wg.setPaint(new GradientPaint(0, 0, new Color(0x0B1026), 0, FACE_H, new Color(0x2A0F3F)));
+		wg.fillRect(0, 0, FACE_W, FACE_H);
+		blob(wg, 150, 70, 170, new Color(0x3D5AFE));
+		blob(wg, 20, 190, 190, new Color(0xD500F9));
+		blob(wg, 170, 330, 200, new Color(0xFF6D3A));
+		blob(wg, 40, 390, 150, new Color(0xFFC53D));
+		blob(wg, 70, 30, 120, new Color(0x00E5FF));
 	}
 
 	private static void blob(Graphics2D g, float cx, float cy, float r, Color c) {

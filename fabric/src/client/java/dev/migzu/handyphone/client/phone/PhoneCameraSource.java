@@ -95,6 +95,46 @@ public final class PhoneCameraSource implements PhoneCamera {
 		}
 	}
 
+	/** Visor no modo Vídeo (1.6): quadros em 16:9, a proporção do clipe. */
+	private volatile boolean previewVideo;
+
+	@Override
+	public void setPreviewVideo(boolean video) {
+		previewVideo = video;
+	}
+
+	@Override
+	public boolean canRecord() {
+		return true;
+	}
+
+	@Override
+	public void startRecording() {
+		dev.migzu.handyphone.client.clip.ClipCapture.INSTANCE.start();
+	}
+
+	@Override
+	public boolean recordingFull() {
+		return dev.migzu.handyphone.client.clip.ClipCapture.INSTANCE.full();
+	}
+
+	@Override
+	public void stopRecording(Consumer<byte[]> result) {
+		// Parar espera o codificador e monta o som (alguns décimos de segundo): numa thread à parte, nunca na de desenho nem na do jogo.
+		Thread worker = new Thread(() -> {
+			byte[] clip = null;
+			try {
+				dev.migzu.handyphone.client.clip.ClipCapture.Result r = dev.migzu.handyphone.client.clip.ClipCapture.INSTANCE.stop();
+				clip = r != null ? r.clip() : null;
+			} catch (RuntimeException | LinkageError e) {
+				HandyPhone.LOGGER.warn("HandyPhone: couldn't finish a video clip", e);
+			}
+			result.accept(clip);
+		}, "HandyPhone-ClipStop");
+		worker.setDaemon(true);
+		worker.start();
+	}
+
 	@Override
 	public synchronized void shoot(Consumer<BufferedImage> result) {
 		if (shotCallback != null) {
@@ -207,6 +247,8 @@ public final class PhoneCameraSource implements PhoneCamera {
 		long hookStart = System.nanoTime();
 		try {
 			onWorldRenderedImpl(target);
+			// Clipe de vídeo (1.6): os quadros saem do mesmo ponto, sem a mão e sem a interface.
+			dev.migzu.handyphone.client.clip.ClipCapture.INSTANCE.onWorldRendered(target);
 		} finally {
 			PhoneStats.hookNanos += System.nanoTime() - hookStart;
 			PhoneStats.hookCalls++;
@@ -316,7 +358,8 @@ public final class PhoneCameraSource implements PhoneCamera {
 		device.createCommandEncoder().copyTextureToBuffer(smallTexture, buffer, 0L, () -> {
 			long t0 = System.nanoTime();
 			try (GpuBufferSlice.MappedView view = buffer.map(true, false)) {
-				BufferedImage image = convert(view.data(), w, h, 4, w, h, false);
+				BufferedImage image = previewVideo ? convert(view.data(), w, h, 4, w, h, PhoneCamera.VIDEO_W, PhoneCamera.VIDEO_H)
+					: convert(view.data(), w, h, 4, w, h, false);
 				if (previewActive) {
 					preview = image;
 				}
@@ -381,11 +424,16 @@ public final class PhoneCameraSource implements PhoneCamera {
 	 * como no {@code Screenshot} do jogo) para uma imagem RGB cortada em 4:3 no centro.
 	 */
 	private static BufferedImage convert(ByteBuffer data, int width, int height, int blockSize, int rowWidth, int rowCount, boolean full) {
+		return convert(data, width, height, blockSize, rowWidth, rowCount, PhoneCamera.ASPECT_W, PhoneCamera.ASPECT_H);
+	}
+
+	/** Igual, cortando no centro para a proporção {@code aspectW}:{@code aspectH} (4:3 na foto, 16:9 no visor do modo Vídeo). */
+	private static BufferedImage convert(ByteBuffer data, int width, int height, int blockSize, int rowWidth, int rowCount, int aspectW, int aspectH) {
 		int cropW = width, cropH = height;
-		if ((long) width * PhoneCamera.ASPECT_H > (long) height * PhoneCamera.ASPECT_W) {
-			cropW = height * PhoneCamera.ASPECT_W / PhoneCamera.ASPECT_H;
+		if ((long) width * aspectH > (long) height * aspectW) {
+			cropW = height * aspectW / aspectH;
 		} else {
-			cropH = width * PhoneCamera.ASPECT_H / PhoneCamera.ASPECT_W;
+			cropH = width * aspectH / aspectW;
 		}
 		int x0 = (width - cropW) / 2, y0 = (height - cropH) / 2;
 		BufferedImage out = new BufferedImage(cropW, cropH, BufferedImage.TYPE_INT_RGB);

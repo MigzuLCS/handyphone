@@ -44,7 +44,7 @@ public final class PhoneHandRenderer {
 	private static final int CURSOR_COLOR = 0xFFFFFFFF;
 	private static final int CURSOR_OUTLINE_COLOR = 0xFF1A1A1A;
 	/** Altura do cursor de mão, da ponta do dedo ao pulso, em pontos da tela do celular. */
-	private static final float CURSOR_HAND_H = 14f;
+	private static final float CURSOR_HAND_H = 16f;
 
 	/** Giro extra em Y (graus), usado só pelo teste automático para fotografar a lateral e a traseira. */
 	public static volatile float debugYaw;
@@ -57,9 +57,10 @@ public final class PhoneHandRenderer {
 	 * ({@code SimpleFeatureRenderPhase}) cujo hash é o de identidade: a ordem entre os grupos muda a cada vez que o jogo abre. Quando o
 	 * destaque saía antes da tela, ele gravava profundidade, a tela não era pintada embaixo dele e o brilho translúcido se misturava
 	 * com o corpo escuro do aparelho: um contorno cinza em volta do item que aparecia em umas aberturas e não em outras. Com ordens
-	 * diferentes a sequência é fixa (o jogo desenha a ordem 0 inteira, depois a 1...): corpo, tela, destaque, cursor.
+	 * diferentes a sequência é fixa (o jogo desenha a ordem 0 inteira, depois a 1...): corpo, vídeo, tela, destaque, cursor. O vídeo de um
+	 * clipe (1.6) vem antes da tela: ela tem um furo transparente onde ele aparece, e o que o app desenha por cima do vídeo fica nela.
 	 */
-	private static final int ORDER_BODY = 0, ORDER_SCREEN = 1, ORDER_FOCUS = 2, ORDER_CURSOR = 3;
+	private static final int ORDER_BODY = 0, ORDER_VIDEO = 1, ORDER_SCREEN = 2, ORDER_FOCUS = 3, ORDER_CURSOR = 4;
 
 	// Pose: {x, y, z, rotY, rotX, rotZ, altura}. x e as rotações em Y/Z são espelhados para canhotos.
 	private static final float[] IDLE = {0.50f, -0.33f, -0.62f, -20f, -14f, 5f, 0.40f};
@@ -224,6 +225,7 @@ public final class PhoneHandRenderer {
 		// A pilha de poses da mão ainda não inclui a rotação da câmera; as normais precisam dela.
 		submitModel(poseStack, collector, new Matrix3f(viewRot), lightCoords, PhoneDisplay.SCREEN_TEXTURE, ORDER_BODY, ORDER_SCREEN);
 		float hw = ASPECT / 2f;
+		submitVideo(collector, poseStack, ctrl.display, hw);
 		// Destaque da roda (celular na mão), no vidro: anima a cada quadro sem redesenhar a tela.
 		PhoneOS.FocusShape focus = ctrl.inHand() ? ctrl.os.focusShape() : null;
 		if (focus != null) {
@@ -276,6 +278,39 @@ public final class PhoneHandRenderer {
 	}
 
 	/**
+	 * O clipe tocando (1.6): o quadro numa textura própria, logo atrás da tela, no lugar do furo que o PhoneOS abriu na imagem dela
+	 * ({@link PhoneOS.VideoSurface}). Enquanto a textura não tem um quadro deste clipe, preto (como o fundo do vídeo na imagem).
+	 */
+	/** Quanto o vídeo passa da borda do furo, por baixo da tela (pontos da face). */
+	private static final float VIDEO_BLEED = 1f;
+
+	private static void submitVideo(SubmitNodeCollector collector, PoseStack poseStack, PhoneDisplay display, float hw) {
+		PhoneOS.VideoSurface v = display.videoSurface();
+		if (v == null) {
+			return;
+		}
+		// Um ponto a mais de cada lado, por baixo da parte opaca da tela: a borda do furo é suavizada, e sem isso o corpo escuro do aparelho
+		// apareceria num fio entre o vídeo e o que o cerca (o recorte u/v cresce na mesma proporção).
+		float pad = VIDEO_BLEED;
+		float unit = 1f / PhoneOS.FACE_H;
+		float x0 = (v.x() - pad) * unit - hw, x1 = (v.x() + v.w() + pad) * unit - hw;
+		float y0 = 0.5f - (v.y() - pad) * unit, y1 = 0.5f - (v.y() + v.h() + pad) * unit;
+		boolean ready = display.videoReady(v);
+		float du = (v.u1() - v.u0()) / v.w() * pad, dv = (v.v1() - v.v0()) / v.h() * pad;
+		float u0 = ready ? v.u0() - du : 0.5f, u1 = ready ? v.u1() + du : 0.5f, v0 = ready ? v.v0() - dv : 0.5f, v1 = ready ? v.v1() + dv : 0.5f;
+		int color = ready ? 0xFFFFFFFF : 0xFF000000;
+		collector.order(ORDER_VIDEO).submitCustomGeometry(poseStack, RenderTypes.text(ready ? PhoneDisplay.VIDEO_TEXTURE : PhoneDisplay.BODY_TEXTURE),
+			(pose, buffer) -> {
+				int light = LightCoordsUtil.FULL_BRIGHT;
+				float z = SURFACE_GAP * 0.5f;
+				buffer.addVertex(pose, x0, y1, z).setColor(color).setUv(u0, v1).setLight(light);
+				buffer.addVertex(pose, x1, y1, z).setColor(color).setUv(u1, v1).setLight(light);
+				buffer.addVertex(pose, x1, y0, z).setColor(color).setUv(u1, v0).setLight(light);
+				buffer.addVertex(pose, x0, y0, z).setColor(color).setUv(u0, v0).setLight(light);
+			});
+	}
+
+	/**
 	 * Cursor colado no vidro (Ajustes > Destaque e cursor > Cursor). Cruz: um contorno escuro e, por cima, a cruz branca (legível em qualquer
 	 * papel de parede). Mão: um quad com a textura {@link PhoneDisplay#CURSOR_HAND_TEXTURE}.
 	 * Medidas em pontos da tela do celular; apertar o botão encolhe a cruz, como um toque.
@@ -289,11 +324,14 @@ public final class PhoneHandRenderer {
 		float thick = CURSOR_THICK * unit;
 		float outline = CURSOR_OUTLINE * unit;
 		if (PhoneController.INSTANCE.os.settings().cursorStyle() == PhoneSettings.Cursor.HAND) {
-			// Mão: um quad com a textura; a ponta do dedo (CursorArt.HAND_HOT_*) cai no ponto do clique e é o centro do encolher.
-			float k = CURSOR_HAND_H / CursorArt.HAND_HEIGHT * unit * scale;
-			float x0 = cx - CursorArt.HAND_HOT_X * k, y0 = cy + CursorArt.HAND_HOT_Y * k;
-			float x1 = x0 + CursorArt.HAND_BOX * k, y1 = y0 - CursorArt.HAND_BOX * k;
-			collector.order(ORDER_CURSOR).submitCustomGeometry(poseStack, RenderTypes.text(PhoneDisplay.CURSOR_HAND_TEXTURE), (pose, buffer) -> {
+			// Mão em pixels (1.5): aberta, ou fechada e um pouco menor com o botão apertado; a ponta do dedo cai no ponto do clique.
+			boolean closed = PhoneCursor.pressed();
+			float k = CURSOR_HAND_H / CursorArt.PIXEL_H * unit * (closed ? 0.9f : 1f);
+			float x0 = cx - CursorArt.PIXEL_HOT_X * k, y0 = cy + CursorArt.PIXEL_HOT_Y * k;
+			// A imagem tem uma coluna e uma linha a mais (a sombra).
+			float x1 = x0 + (CursorArt.PIXEL_W + 1) * k, y1 = y0 - (CursorArt.PIXEL_H + 1) * k;
+			net.minecraft.resources.Identifier texture = closed ? PhoneDisplay.CURSOR_FIST_TEXTURE : PhoneDisplay.CURSOR_HAND_TEXTURE;
+			collector.order(ORDER_CURSOR).submitCustomGeometry(poseStack, RenderTypes.text(texture), (pose, buffer) -> {
 				int light = LightCoordsUtil.FULL_BRIGHT;
 				float z = SURFACE_GAP * 3f;
 				buffer.addVertex(pose, x0, y1, z).setColor(0xFFFFFFFF).setUv(0f, 1f).setLight(light);

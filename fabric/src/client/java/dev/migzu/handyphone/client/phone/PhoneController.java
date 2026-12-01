@@ -84,6 +84,8 @@ public final class PhoneController {
 
 	private PhoneController() {
 		loadConfig();
+		// Assistente de boas-vindas (1.5) na primeira puxada; os testes de jogo o desligam (-Dhandyphone.intro=off).
+		os.setWelcomeEnabled(!"off".equals(System.getProperty("handyphone.intro")));
 		applySettingsToGame();
 		os.setSettingsListener(() -> {
 			saveConfig();
@@ -108,6 +110,8 @@ public final class PhoneController {
 				HandyPhone.LOGGER.warn("Couldn't open {}", localPhotos, e);
 			}
 		}));
+		// Foto do papel de parede (1.5): neste computador, vale em qualquer servidor.
+		os.setWallpaperFile(Minecraft.getInstance().gameDirectory.toPath().resolve("handyphone").resolve("wallpaper.jpg"));
 		// Salvar no computador (1.3): ao lado das capturas de tela do jogo; tocar no aviso abre a pasta.
 		java.nio.file.Path exports = Minecraft.getInstance().gameDirectory.toPath().resolve("screenshots").resolve("handyphone");
 		os.setExportFolder(exports, () -> Minecraft.getInstance().execute(() -> {
@@ -121,6 +125,7 @@ public final class PhoneController {
 		os.setModVersion(FabricLoader.getInstance().getModContainer(HandyPhone.MOD_ID)
 			.map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse(""));
 		os.setCamera(PhoneCameraSource.INSTANCE);
+		os.setClipAudio(dev.migzu.handyphone.client.clip.ClipAudioOut.INSTANCE);
 		os.setSoundListener(sound -> PhoneSounds.play(sound, os.soundThemeId()));
 	}
 

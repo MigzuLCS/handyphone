@@ -26,6 +26,37 @@ public interface PhoneCamera {
 	 */
 	void shoot(Consumer<BufferedImage> result);
 
+	// ------------------------------------------------------------------ vídeo (1.6)
+
+	/** Proporção do clipe de vídeo (o visor no modo Vídeo usa esta, e o clipe sai sempre 320x180). */
+	int VIDEO_W = 16, VIDEO_H = 9;
+
+	/** Visor no modo Vídeo: os quadros do visor passam a ter a proporção do clipe ({@link #VIDEO_W}:{@link #VIDEO_H}). */
+	default void setPreviewVideo(boolean video) {
+	}
+
+	/** Esta câmera grava vídeo? (Sem jogo por trás, não.) */
+	default boolean canRecord() {
+		return false;
+	}
+
+	/** Começa a gravar um clipe (imagem e som). */
+	default void startRecording() {
+	}
+
+	/** O clipe chegou perto do teto de bytes: quem grava deve parar. */
+	default boolean recordingFull() {
+		return false;
+	}
+
+	/**
+	 * Para de gravar. O resultado (o arquivo HPCLIP, ou null se não deu) volta por {@code result} em outra thread, depois de montar o som
+	 * (alguns décimos de segundo).
+	 */
+	default void stopRecording(Consumer<byte[]> result) {
+		result.accept(null);
+	}
+
 	/** Usado quando não há jogo por trás (testes fora do Minecraft): nunca tem imagem. */
 	PhoneCamera NONE = new PhoneCamera() {
 		@Override

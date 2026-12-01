@@ -22,7 +22,9 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Armazenamento das fotos no disco: {@code <mundo>/handyphone/photos/}.
+ * Armazenamento das fotos no disco: {@code <mundo>/handyphone/photos/}. Desde a 1.6 a mesma classe guarda os clipes de vídeo, numa
+ * instância à parte em {@code <mundo>/handyphone/clips/} (formato {@link PhotoCodec#FORMAT_CLIP}, cota própria, mesmo contador de ids;
+ * a miniatura continua JPEG). As pastas são separadas porque a leitura apaga como resto de queda todo arquivo que o índice dela não conhece.
  *
  * <ul>
  *   <li>{@code <id>.<ext>} e {@code <id>.t.<ext>}: a foto e a miniatura. A extensão vem do
@@ -65,6 +67,13 @@ final class PhotoStore {
 		int x;
 		int y;
 		int z;
+		/** Clipes (1.6): duração em ms e se tem som. Nulos nas fotos (e por isso fora do índice delas). */
+		Integer durationMs;
+		Boolean audio;
+
+		boolean isClip() {
+			return format == PhotoCodec.FORMAT_CLIP;
+		}
 
 		long bytes() {
 			return (long) size + thumbSize;
@@ -88,7 +97,12 @@ final class PhotoStore {
 	private boolean clean;
 
 	PhotoStore(Path handyphoneDir) {
-		this.dir = handyphoneDir.resolve("photos");
+		this(handyphoneDir, "photos");
+	}
+
+	/** Uma pasta própria dentro de {@code handyphone/} ({@code "photos"} ou {@code "clips"}). */
+	PhotoStore(Path handyphoneDir, String folder) {
+		this.dir = handyphoneDir.resolve(folder);
 	}
 
 	Path dir() {
@@ -229,14 +243,40 @@ final class PhotoStore {
 		photo.x = x;
 		photo.y = y;
 		photo.z = z;
+		return register(photo);
+	}
+
+	/** Registra um clipe (1.6) cujos arquivos já foram gravados; {@code imported} = veio de um GIF do computador. */
+	Photo registerClip(long id, UUID owner, int size, int thumbSize, int width, int height, int durationMs, boolean audio, boolean imported,
+		String dim, int x, int y, int z) throws IOException {
+		Photo clip = new Photo();
+		clip.id = id;
+		clip.owner = owner;
+		clip.time = System.currentTimeMillis();
+		clip.format = PhotoCodec.FORMAT_CLIP;
+		clip.size = size;
+		clip.thumbSize = thumbSize;
+		clip.width = width;
+		clip.height = height;
+		clip.durationMs = durationMs;
+		clip.audio = audio;
+		clip.imported = imported;
+		clip.dim = dim;
+		clip.x = x;
+		clip.y = y;
+		clip.z = z;
+		return register(clip);
+	}
+
+	private Photo register(Photo photo) throws IOException {
 		index(photo);
 		try {
-			writeIndex(owner);
+			writeIndex(photo.owner);
 		} catch (IOException | RuntimeException e) {
 			unindex(photo);
 			throw e;
 		}
-		maxIdOnDisk = Math.max(maxIdOnDisk, id);
+		maxIdOnDisk = Math.max(maxIdOnDisk, photo.id);
 		return photo;
 	}
 

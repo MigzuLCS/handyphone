@@ -75,6 +75,106 @@ public final class CursorArt {
 		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, aa);
 	}
 
+	// ------------------------------------------------------------------ mão em pixels (1.5): aberta (apontando) e fechada (apertando)
+
+	/**
+	 * Mão em pixels, desenhada pixel a pixel numa grade pequena (no tamanho do jogo cada pixel da arte vira 2 ou 3 pixels da tela; numa grade
+	 * maior ela se desmancha). {@code #} contorno, {@code o} branco, {@code -} sombra, {@code .} vazio.
+	 */
+	private static final String[] PIXEL_OPEN = {
+		"...##.......",
+		"..#oo#......",
+		"..#oo#......",
+		"..#oo###....",
+		"..#oo#oo###.",
+		"..#oo#oo#oo#",
+		"##ooo#oo#oo#",
+		"#ooooooooo-#",
+		"#ooooooooo-#",
+		".##oooooo--#",
+		"..#oooooo-#.",
+		"..#ooooo--#.",
+		"...#-----#..",
+		"...#######..",
+	};
+	/** O punho visto do mesmo lado da mão aberta: os quatro dedos dobrados em cima (o indicador também) e o polegar à esquerda. */
+	private static final String[] PIXEL_CLOSED = {
+		"............",
+		"............",
+		"............",
+		"...##.##.##.",
+		"..#oo#oo#oo#",
+		"..#oo#oo#oo#",
+		".##oo#oo#oo#",
+		"#ooooooooo-#",
+		"#o#oooooo--#",
+		".##oooooo--#",
+		"..#ooooo--#.",
+		"...#-----#..",
+		"...#######..",
+		"............",
+	};
+	/** Grade da mão em pixels: colunas x linhas. */
+	public static final int PIXEL_W = 12, PIXEL_H = 14;
+	/** Ponta do indicador (ponto do clique) na mão aberta, em pixels da grade. */
+	public static final float PIXEL_HOT_X = 4f, PIXEL_HOT_Y = 0.5f;
+	/** 0 = vazio, 1 = contorno, 2 = branco, 3 = sombra. */
+	private static final int EMPTY = 0, LINE = 1, WHITE = 2, SHADE = 3;
+	private static final Color SHADE_COLOR = new Color(0xC9CED8), LINE_COLOR = new Color(0x22232A);
+
+	/** A mão em pixels: {@code closed} = punho fechado (botão apertado). */
+	public static int[][] pixelHand(boolean closed) {
+		String[] rows = closed ? PIXEL_CLOSED : PIXEL_OPEN;
+		int[][] grid = new int[PIXEL_H][PIXEL_W];
+		for (int r = 0; r < PIXEL_H; r++) {
+			for (int c = 0; c < PIXEL_W; c++) {
+				char ch = c < rows[r].length() ? rows[r].charAt(c) : '.';
+				grid[r][c] = switch (ch) {
+					case '#' -> LINE;
+					case 'o' -> WHITE;
+					case '-' -> SHADE;
+					default -> EMPTY;
+				};
+			}
+		}
+		return grid;
+	}
+
+	/** Imagem da mão em pixels, um pixel por célula da grade, com a sombra (uma célula a mais à direita e embaixo). */
+	public static BufferedImage pixelHandImage(boolean closed) {
+		int[][] grid = pixelHand(closed);
+		BufferedImage img = new BufferedImage(PIXEL_W + 1, PIXEL_H + 1, BufferedImage.TYPE_INT_ARGB);
+		int shadow = new Color(0, 0, 0, 60).getRGB();
+		for (int r = 0; r < PIXEL_H; r++) {
+			for (int c = 0; c < PIXEL_W; c++) {
+				if (grid[r][c] != EMPTY) {
+					img.setRGB(c + 1, r + 1, shadow);
+				}
+			}
+		}
+		for (int r = 0; r < PIXEL_H; r++) {
+			for (int c = 0; c < PIXEL_W; c++) {
+				int v = grid[r][c];
+				if (v != EMPTY) {
+					img.setRGB(c, r, (v == LINE ? LINE_COLOR : v == SHADE ? SHADE_COLOR : FILL).getRGB());
+				}
+			}
+		}
+		return img;
+	}
+
+	/** Desenha a mão em pixels com a ponta do indicador (aberta) em (x, y); {@code px} = pontos por pixel da grade. */
+	public static void pixelHand(Graphics2D g, float x, float y, float px, boolean closed) {
+		BufferedImage img = pixelHandImage(closed);
+		Object interp = g.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+		float ox = x - PIXEL_HOT_X * px, oy = y - PIXEL_HOT_Y * px;
+		g.drawImage(img, Math.round(ox), Math.round(oy), Math.round(img.getWidth() * px), Math.round(img.getHeight() * px), null);
+		if (interp != null) {
+			g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, interp);
+		}
+	}
+
 	/** Cruz branca com contorno escuro centrada em (cx, cy), com braços de {@code arm} pontos (o mesmo desenho do jogo). */
 	public static void cross(Graphics2D g, float cx, float cy, float arm) {
 		Object aa = g.getRenderingHint(RenderingHints.KEY_ANTIALIASING);

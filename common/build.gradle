@@ -56,6 +56,8 @@ java {
 
 test {
 	useJUnitPlatform()
+	// Sem enfeite de Natal nos testes (as capturas e as comparações não mudam em dezembro); o WallpaperTest força quando quer.
+	systemProperty "handyphone.season", "off"
 	// Os testes escrevem em pastas temporárias; nada de mundo nem de jogo.
 	testLogging {
 		events "failed"

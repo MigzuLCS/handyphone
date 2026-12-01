@@ -222,6 +222,8 @@ public class PhoneInputScreen extends Screen {
 	@Override
 	public boolean mouseScrolled(final double x, final double y, final double scrollX, final double scrollY) {
 		synchronized (ctrl.os) {
+			// O zoom da foto mira no ponto do cursor (1.5).
+			ctrl.os.setScrollAnchor(PhoneCursor.current());
 			ctrl.os.scroll((float) scrollY);
 		}
 		return true;

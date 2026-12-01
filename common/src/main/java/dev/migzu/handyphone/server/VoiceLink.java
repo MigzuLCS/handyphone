@@ -59,6 +59,26 @@ public final class VoiceLink implements VoicechatPlugin {
 		registration.registerEvent(PlayerDisconnectedEvent.class, event -> VoiceStatus.setVoice(event.getPlayerUuid(), false));
 		registration.registerEvent(PlayerStateChangedEvent.class, event -> VoiceStatus.setVoice(event.getPlayerUuid(), !event.isDisabled() && !event.isDisconnected()));
 		registration.registerEvent(MicrophonePacketEvent.class, this::onMicrophone);
+		registerClientEvents(registration);
+	}
+
+	/**
+	 * As vozes dos clipes de vídeo (1.6) são eventos do cliente, numa classe do lado do cliente: registradas daqui, por reflexão, só se ela
+	 * existe (num servidor dedicado de desenvolvimento ela nem está no caminho; um segundo entrypoint {@code voicechat} apontando para ela
+	 * derrubava a subida do servidor com o SVC).
+	 */
+	private static void registerClientEvents(EventRegistration registration) {
+		Class<?> clip;
+		try {
+			clip = Class.forName("dev.migzu.handyphone.client.clip.ClipVoicePlugin");
+		} catch (ClassNotFoundException | LinkageError e) {
+			return;
+		}
+		try {
+			clip.getMethod("register", EventRegistration.class).invoke(null, registration);
+		} catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+			HandyPhoneCore.LOGGER.warn("HandyPhone: couldn't hook the Simple Voice Chat voices into video clips; clips will have no voices", e);
+		}
 	}
 
 	private void onStarted(VoicechatServerStartedEvent event) {

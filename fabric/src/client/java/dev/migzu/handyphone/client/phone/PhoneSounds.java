@@ -77,6 +77,11 @@ public final class PhoneSounds {
 		volume = Math.max(0f, Math.min(1f, v));
 	}
 
+	/** O volume do celular (o som dos clipes também segue ele). */
+	public static float volume() {
+		return volume;
+	}
+
 	/** Toca um som do aparelho ou da interface na thread do jogo. */
 	public static void play(PhoneSound sound, String themeId) {
 		if (sound == null || volume <= 0f) {

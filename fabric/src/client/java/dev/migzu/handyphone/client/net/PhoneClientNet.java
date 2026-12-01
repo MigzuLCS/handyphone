@@ -39,21 +39,30 @@ public final class PhoneClientNet implements PhoneBackend {
 	/** Quanto esperar pela resposta do servidor a um envio de foto antes de desistir dele. */
 	private static final long UPLOAD_RESULT_TIMEOUT_MS = 30_000;
 
-	/** Um envio de foto aguardando a vez ou em andamento. */
+	/** Um envio de foto (ou de clipe de vídeo, 1.6) aguardando a vez ou em andamento. */
 	private static final class PendingUpload {
 		final int token;
 		final byte[] bytes;
 		final int source;
+		final boolean clip;
 		int nextChunk;
 		boolean endSent;
 		long startedAt;
 
 		PendingUpload(int token, byte[] bytes, int source) {
+			this(token, bytes, source, false);
+		}
+
+		PendingUpload(int token, byte[] bytes, int source, boolean clip) {
 			this.token = token;
 			this.bytes = bytes;
 			this.source = source;
+			this.clip = clip;
 		}
 	}
+
+	/** Partes de clipe mandadas por tick (um clipe tem até 256; uma foto vai uma por tick, como sempre). */
+	private static final int CLIP_CHUNKS_PER_TICK = 4;
 
 	private record TileKey(int epoch, int zoom, int x, int z) {
 	}
@@ -78,6 +87,9 @@ public final class PhoneClientNet implements PhoneBackend {
 	/** Fotos pedidas e ainda não recebidas (chave: id * 2, mais 1 para foto inteira); só o que foi pedido é aceito. */
 	private final Set<Long> requested = new HashSet<>();
 	private final Map<Long, Download> downloads = new HashMap<>();
+	/** O clipe pedido agora (1.6 C; um de cada vez), ou -1, e as partes dele chegando. */
+	private long requestedClip = -1;
+	private Download clipDownload;
 	/** Tiles pedidos e ainda não recebidos; só o que foi pedido é aceito. */
 	private final Set<TileKey> requestedTiles = new HashSet<>();
 	private final Map<TileKey, Download> tileDownloads = new HashMap<>();
@@ -136,6 +148,7 @@ public final class PhoneClientNet implements PhoneBackend {
 		});
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> {
 			INSTANCE.resetPhotoState();
+			dev.migzu.handyphone.client.clip.ClipRules.clear();
 			synchronized (os) {
 				os.clearData();
 			}
@@ -189,6 +202,18 @@ public final class PhoneClientNet implements PhoneBackend {
 			}
 		});
 
+		// Clipes de vídeo (1.6): as regras do servidor e a lista; sem este pacote (servidor antigo) não há modo Vídeo.
+		FabricClientNet.receive(PhonePayloads.ClipGallery.TYPE, (packet, ctx) -> {
+			dev.migzu.handyphone.client.clip.ClipRules.apply(packet);
+			List<PhoneData.GalleryClip> clips = new ArrayList<>();
+			for (PhonePayloads.ClipEntry entry : packet.clips()) {
+				clips.add(new PhoneData.GalleryClip(entry.id(), entry.time(), entry.size(), entry.durationMs(), entry.audio()));
+			}
+			synchronized (os) {
+				os.applyClipGallery(clips, packet.usedBytes(), packet.quotaBytes(), packet.enabled(), packet.maxSeconds(), packet.gifs());
+			}
+		});
+
 		FabricClientNet.receive(PhonePayloads.Gallery.TYPE, (packet, ctx) -> {
 			List<PhoneData.GalleryPhoto> photos = new ArrayList<>();
 			for (PhonePayloads.PhotoEntry entry : packet.photos()) {
@@ -199,7 +224,34 @@ public final class PhoneClientNet implements PhoneBackend {
 			}
 		});
 		FabricClientNet.receive(PhonePayloads.PhotoData.TYPE, (packet, ctx) -> INSTANCE.onPhotoData(os, packet));
+		FabricClientNet.receive(PhonePayloads.ClipData.TYPE, (packet, ctx) -> INSTANCE.onClipData(os, packet));
+		FabricClientNet.receive(PhonePayloads.ClipMeta.TYPE, (packet, ctx) -> {
+			List<PhoneData.GalleryClip> clips = new ArrayList<>();
+			for (PhonePayloads.ClipEntry entry : packet.clips()) {
+				clips.add(new PhoneData.GalleryClip(entry.id(), entry.time(), entry.size(), entry.durationMs(), entry.audio()));
+			}
+			synchronized (os) {
+				os.applyClipMeta(clips);
+			}
+		});
+		FabricClientNet.receive(PhonePayloads.ConvLastClips.TYPE, (packet, ctx) -> {
+			java.util.Map<Long, Integer> clips = new java.util.HashMap<>();
+			for (PhonePayloads.LastClip entry : packet.clips()) {
+				clips.put(entry.conversation(), entry.seq());
+			}
+			synchronized (os) {
+				os.applyLastClips(clips);
+			}
+		});
 		FabricClientNet.receive(PhonePayloads.PhotoUnavailable.TYPE, (packet, ctx) -> {
+			if (!packet.thumb() && packet.id() == INSTANCE.requestedClip) {
+				INSTANCE.requestedClip = -1;
+				INSTANCE.clipDownload = null;
+				synchronized (os) {
+					os.applyClipUnavailable(packet.id(), packet.retry());
+				}
+				return;
+			}
 			long key = photoKey(packet.id(), packet.thumb());
 			INSTANCE.requested.remove(key);
 			INSTANCE.downloads.remove(key);
@@ -257,6 +309,36 @@ public final class PhoneClientNet implements PhoneBackend {
 		FabricClientNet.receive(PhonePayloads.FeedActivity.TYPE, (packet, ctx) -> {
 			synchronized (os) {
 				os.applyFeedActivity(packet.kind(), packet.name(), packet.post());
+			}
+		});
+		// Grupos (1.5).
+		FabricClientNet.receive(PhonePayloads.GroupInvites.TYPE, (packet, ctx) -> {
+			List<PhoneData.Invite> list = new ArrayList<>();
+			for (PhonePayloads.InviteEntry e : packet.invites()) {
+				list.add(new PhoneData.Invite(e.conversation(), e.title(), e.inviter(), e.members(), e.time()));
+			}
+			synchronized (os) {
+				os.applyGroupInvites(list);
+			}
+		});
+		// Fotos de perfil (1.5): decodificadas aqui, fora da trava (imagens pequenas; ilegível = sem foto).
+		FabricClientNet.receive(PhonePayloads.AvatarData.TYPE, (packet, ctx) -> {
+			java.awt.image.BufferedImage image = null;
+			if (packet.version() > 0 && packet.jpeg().length > 0) {
+				try {
+					image = dev.migzu.handyphone.photo.PhotoCodec.decodeStored(packet.jpeg());
+				} catch (dev.migzu.handyphone.photo.PhotoCodec.PhotoException | RuntimeException e) {
+					image = null;
+				}
+			}
+			java.awt.image.BufferedImage decoded = image;
+			synchronized (os) {
+				os.applyAvatar(packet.kind(), packet.key(), decoded == null && packet.version() > 0 ? 0 : packet.version(), decoded);
+			}
+		});
+		FabricClientNet.receive(PhonePayloads.GroupInfo.TYPE, (packet, ctx) -> {
+			synchronized (os) {
+				os.applyGroupInfo(new PhoneData.GroupInfo(packet.conversation(), packet.owner(), packet.members(), packet.pending(), packet.manage()));
 			}
 		});
 
@@ -358,6 +440,8 @@ public final class PhoneClientNet implements PhoneBackend {
 		Minecraft.getInstance().execute(() -> {
 			uploadQueue.clear();
 			activeUpload = null;
+			requestedClip = -1;
+			clipDownload = null;
 			requested.clear();
 			downloads.clear();
 			requestedTiles.clear();
@@ -368,6 +452,66 @@ public final class PhoneClientNet implements PhoneBackend {
 	// ------------------------------------------------------------------ fotos: download
 
 	/** Junta as partes de uma foto pedida e a decodifica fora da thread do jogo. Tudo é conferido: o servidor também pode errar. */
+	/** Partes do clipe pedido: só o id pedido, em ordem, com teto de partes e de bytes (o servidor pode ser hostil). */
+	private void onClipData(PhoneOS os, PhonePayloads.ClipData packet) {
+		if (packet.id() != requestedClip) {
+			return;
+		}
+		int maxParts = dev.migzu.handyphone.clip.HpClip.MAX_BYTES / PhonePayloads.MAX_CHUNK + 1;
+		if (packet.index() == 0) {
+			if (packet.count() < 1 || packet.count() > maxParts) {
+				requestedClip = -1;
+				synchronized (os) {
+					os.applyClipUnavailable(packet.id(), false);
+				}
+				return;
+			}
+			clipDownload = new Download(packet.count());
+		}
+		Download download = clipDownload;
+		if (download == null || packet.index() != download.next || packet.count() != download.count
+			|| download.bytes.size() + packet.data().length > dev.migzu.handyphone.clip.HpClip.MAX_BYTES) {
+			clipDownload = null;
+			long id = requestedClip;
+			requestedClip = -1;
+			synchronized (os) {
+				os.applyClipUnavailable(id, false);
+			}
+			return;
+		}
+		download.bytes.writeBytes(packet.data());
+		download.next++;
+		if (download.next < download.count) {
+			return;
+		}
+		clipDownload = null;
+		requestedClip = -1;
+		byte[] bytes = download.bytes.toByteArray();
+		synchronized (os) {
+			os.applyClipData(packet.id(), bytes);
+		}
+	}
+
+	@Override
+	public void requestClip(long id) {
+		Minecraft mc = Minecraft.getInstance();
+		mc.execute(() -> {
+			if (mc.getConnection() != null && FabricClientNet.canSend(PhonePayloads.ClipGet.TYPE)) {
+				if (requestedClip == id && clipDownload != null) {
+					return; // já chegando: pedir de novo jogaria fora as partes que ainda vêm (e o clipe ia para "erro")
+				}
+				requestedClip = id;
+				clipDownload = null;
+				FabricClientNet.send(new PhonePayloads.ClipGet(id));
+			} else {
+				PhoneOS os = PhoneController.INSTANCE.os;
+				synchronized (os) {
+					os.applyClipUnavailable(id, false);
+				}
+			}
+		});
+	}
+
 	private void onPhotoData(PhoneOS os, PhonePayloads.PhotoData packet) {
 		long key = photoKey(packet.id(), packet.thumb());
 		if (!requested.contains(key)) {
@@ -514,16 +658,23 @@ public final class PhoneClientNet implements PhoneBackend {
 				return;
 			}
 			activeUpload.startedAt = System.currentTimeMillis();
-			FabricClientNet.send(new PhonePayloads.UploadBegin(
-				activeUpload.token, activeUpload.bytes.length, PhotoCodec.FORMAT_JPEG, activeUpload.source
-			));
+			if (activeUpload.clip) {
+				FabricClientNet.send(new PhonePayloads.ClipUploadBegin(activeUpload.token, activeUpload.bytes.length, activeUpload.source));
+			} else {
+				FabricClientNet.send(new PhonePayloads.UploadBegin(
+					activeUpload.token, activeUpload.bytes.length, PhotoCodec.FORMAT_JPEG, activeUpload.source
+				));
+			}
 			return;
 		}
 		PendingUpload upload = activeUpload;
 		int from = upload.nextChunk * PhonePayloads.MAX_CHUNK;
 		if (from < upload.bytes.length) {
-			int to = Math.min(upload.bytes.length, from + PhonePayloads.MAX_CHUNK);
-			FabricClientNet.send(new PhonePayloads.UploadChunk(upload.nextChunk++, Arrays.copyOfRange(upload.bytes, from, to)));
+			for (int n = 0; n < (upload.clip ? CLIP_CHUNKS_PER_TICK : 1) && from < upload.bytes.length; n++) {
+				int to = Math.min(upload.bytes.length, from + PhonePayloads.MAX_CHUNK);
+				FabricClientNet.send(new PhonePayloads.UploadChunk(upload.nextChunk++, Arrays.copyOfRange(upload.bytes, from, to)));
+				from = upload.nextChunk * PhonePayloads.MAX_CHUNK;
+			}
 		} else if (!upload.endSent) {
 			upload.endSent = true;
 			FabricClientNet.send(new PhonePayloads.UploadEnd(upload.token));
@@ -531,7 +682,11 @@ public final class PhoneClientNet implements PhoneBackend {
 			activeUpload = null;
 			PhoneOS os = PhoneController.INSTANCE.os;
 			synchronized (os) {
-				os.applyUploadResult(false);
+				if (upload.clip) {
+					os.applyClipUploadResult(false);
+				} else {
+					os.applyUploadResult(false);
+				}
 				os.notify(Lang.t("handyphone.banner.photos"), Lang.t("handyphone.photo.upload_timeout"), -1);
 			}
 		}
@@ -542,9 +697,14 @@ public final class PhoneClientNet implements PhoneBackend {
 		if (activeUpload == null || activeUpload.token != result.token()) {
 			return;
 		}
+		boolean clip = activeUpload.clip;
 		activeUpload = null;
 		synchronized (os) {
-			os.applyUploadResult(result.ok());
+			if (clip) {
+				os.applyClipUploadResult(result.ok());
+			} else {
+				os.applyUploadResult(result.ok());
+			}
 		}
 	}
 
@@ -602,6 +762,41 @@ public final class PhoneClientNet implements PhoneBackend {
 	}
 
 	@Override
+	public void avatarSet(int kind, long target, long photo, int x, int y, int size) {
+		send(new PhonePayloads.AvatarSet(kind, target, photo, x, y, size));
+	}
+
+	@Override
+	public void avatarGet(int kind, String key) {
+		send(new PhonePayloads.AvatarGet(kind, key));
+	}
+
+	@Override
+	public void avatarEligible() {
+		send(new PhonePayloads.AvatarEligibleGet());
+	}
+
+	@Override
+	public void groupInvite(long conversation, List<String> numbers) {
+		send(new PhonePayloads.GroupInvite(conversation, numbers));
+	}
+
+	@Override
+	public void groupAnswer(long conversation, boolean accept) {
+		send(new PhonePayloads.GroupAnswer(conversation, accept));
+	}
+
+	@Override
+	public void groupRename(long conversation, String title) {
+		send(new PhonePayloads.GroupRename(conversation, title));
+	}
+
+	@Override
+	public void groupInfo(long conversation) {
+		send(new PhonePayloads.GroupInfoGet(conversation));
+	}
+
+	@Override
 	public void requestPhoto(long id, boolean thumb) {
 		Minecraft mc = Minecraft.getInstance();
 		mc.execute(() -> {
@@ -625,6 +820,25 @@ public final class PhoneClientNet implements PhoneBackend {
 				PhoneOS os = PhoneController.INSTANCE.os;
 				synchronized (os) {
 					os.applyUploadResult(false);
+				}
+			}
+		});
+		return true;
+	}
+
+	@Override
+	public boolean uploadClip(byte[] clip, boolean fromComputer) {
+		// Chamado fora da thread do jogo (a que monta o clipe); como as fotos, a conexão é conferida dentro do mc.execute.
+		Minecraft mc = Minecraft.getInstance();
+		int source = fromComputer ? PhonePayloads.SOURCE_IMPORT : PhonePayloads.SOURCE_CAMERA;
+		int session = generation;
+		mc.execute(() -> {
+			if (session == generation && mc.getConnection() != null && FabricClientNet.canSend(PhonePayloads.ClipUploadBegin.TYPE)) {
+				uploadQueue.add(new PendingUpload(nextToken++, clip, source, true));
+			} else {
+				PhoneOS os = PhoneController.INSTANCE.os;
+				synchronized (os) {
+					os.applyClipUploadResult(false);
 				}
 			}
 		});

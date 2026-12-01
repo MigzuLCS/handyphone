@@ -74,6 +74,42 @@ abstract class Theme {
 		return skipCoveredHome && os.openApp >= 0 && appOpen >= 0.999f;
 	}
 
+	// ------------------------------------------------------------------ papel de parede (1.5)
+
+	/** O papel de parede pronto, do tamanho da face em pixels; refeito só ao mudar a escala ou o papel de parede. */
+	private java.awt.image.BufferedImage wallpaper;
+	private String wallpaperKey = "";
+
+	/** O desenho de sempre do tema (o papel de parede "Padrão"), em coordenadas lógicas da face. */
+	abstract void paintDefaultWallpaper(Graphics2D wg);
+
+	/** Pinta o papel de parede {@code key} (ver {@link PhoneOS#wallpaperKey()}) em {@code wg}, já em coordenadas lógicas. */
+	final void paintWallpaper(Graphics2D wg, String key, java.awt.image.BufferedImage photo) {
+		wg.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+		float[] s = screen();
+		if (!Wallpapers.paint(wg, id(), key, photo, s[0], s[1], s[2], s[3], PhoneOS.FACE_W, PhoneOS.FACE_H)) {
+			paintDefaultWallpaper(wg);
+		}
+	}
+
+	/** Cola o papel de parede (feito uma vez numa imagem: desenhá-lo a cada quadro custaria caro). */
+	final void drawWallpaper(Graphics2D g, PhoneOS os, float pixelScale) {
+		int w = Math.round(PhoneOS.FACE_W * pixelScale), h = Math.round(PhoneOS.FACE_H * pixelScale);
+		String key = os.wallpaperKey();
+		if (wallpaper == null || wallpaper.getWidth() != w || !key.equals(wallpaperKey)) {
+			wallpaperKey = key;
+			wallpaper = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+			Graphics2D wg = wallpaper.createGraphics();
+			wg.scale(pixelScale, pixelScale);
+			paintWallpaper(wg, key, os.wallpaperPhoto());
+			wg.dispose();
+		}
+		java.awt.geom.AffineTransform t = g.getTransform();
+		g.scale(1 / pixelScale, 1 / pixelScale);
+		g.drawImage(wallpaper, 0, 0, null);
+		g.setTransform(t);
+	}
+
 	/** Solta as imagens de cache do tema (ao trocar de tema): a moldura pronta de um tema que não está em uso é memória à toa. */
 	void releaseCaches() {
 	}

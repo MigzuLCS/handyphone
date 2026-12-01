@@ -34,6 +34,8 @@ import javax.imageio.stream.MemoryCacheImageOutputStream;
 public final class PhotoCodec {
 	/** Formato guardado junto de cada foto. Hoje só existe JPEG. */
 	public static final int FORMAT_JPEG = 1;
+	/** Clipe de vídeo HPCLIP (1.6; ver {@code clip.HpClip}). Só o armazenamento usa: não é um formato de foto ({@link #knownFormat} é falso). */
+	public static final int FORMAT_CLIP = 2;
 
 	/** Lado maior de uma foto guardada, em pixels. */
 	public static final int MAX_DIM = 640;
@@ -82,7 +84,7 @@ public final class PhotoCodec {
 	}
 
 	public static String extension(int format) {
-		return format == FORMAT_JPEG ? "jpg" : "bin";
+		return format == FORMAT_JPEG ? "jpg" : format == FORMAT_CLIP ? "hpclip" : "bin";
 	}
 
 	public static boolean knownFormat(int format) {
@@ -136,6 +138,15 @@ public final class PhotoCodec {
 
 	/** Percorre os segmentos do JPEG; lança se houver qualquer coisa fora da lista fechada. */
 	static void scanBaselineJpeg(byte[] d) throws PhotoException {
+		baselineJpegSize(d);
+	}
+
+	/**
+	 * Percorre os segmentos do JPEG como {@link #scanBaselineJpeg} e devolve {largura, altura} do quadro (clipes de vídeo, 1.6: cada
+	 * quadro tem de ter o tamanho declarado no clipe). Só JDK, sem decodificar.
+	 */
+	public static int[] baselineJpegSize(byte[] d) throws PhotoException {
+		int[] size = new int[2];
 		PhotoException bad = new PhotoException("handyphone.notice.photo.not_jpeg");
 		if (d.length < 4 || (d[0] & 0xFF) != 0xFF || (d[1] & 0xFF) != 0xD8) {
 			throw bad;
@@ -152,7 +163,7 @@ public final class PhotoCodec {
 				if (!sos || pos + 2 != d.length) {
 					throw bad;
 				}
-				return;
+				return size;
 			}
 			if (pos + 4 > d.length) {
 				throw bad;
@@ -176,6 +187,8 @@ public final class PhotoCodec {
 					if (width < 1 || height < 1 || width > MAX_DIM || height > MAX_DIM) {
 						throw new PhotoException("handyphone.notice.photo.dimension_limit");
 					}
+					size[0] = width;
+					size[1] = height;
 					for (int i = 0; i < components; i++) {
 						int sampling = d[pos + 11 + i * 3] & 0xFF;
 						if ((sampling >> 4) < 1 || (sampling >> 4) > 2 || (sampling & 0xF) < 1 || (sampling & 0xF) > 2) {

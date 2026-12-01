@@ -13,6 +13,8 @@ public final class PhoneStats {
 	public static volatile long displayWakeups, displayDraws, displayDrawNanos;
 	/** Thread de render: subidas da textura da tela para a GPU e o tempo gasto nelas. */
 	public static volatile long displayUploads, displayUploadNanos;
+	/** Thread de render: subidas do quadro do clipe desenhado no vidro (1.6). */
+	public static volatile long videoUploads;
 	/** Thread de render: quadros do visor da câmera capturados (redução na GPU) e o tempo na chamada e na leitura. */
 	public static volatile long previewCaptures, previewCaptureNanos, previewReadbacks, previewReadbackNanos;
 	/** Thread de render: tempo em {@code PhoneCameraSource.onWorldRendered} (mesmo quando nada é capturado). */

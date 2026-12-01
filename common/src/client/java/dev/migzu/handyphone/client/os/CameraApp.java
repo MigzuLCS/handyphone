@@ -32,6 +32,7 @@ final class CameraApp extends AppContent {
 		// Como num celular: cada vez que a Câmera abre, volta à traseira e sem zoom (grade e temporizador ficam como estavam).
 		os.cameraZoom = 1f;
 		os.cameraSelfie = false;
+		os.refreshCameraMode();
 	}
 
 	/** Zoom pela roda (expandido): cada clique é um degrau, sem deslizar. */
@@ -66,24 +67,33 @@ final class CameraApp extends AppContent {
 		g.setColor(new Color(0x14141A));
 		g.fill(new Rectangle2D.Float(x, y, w, h));
 
-		// Faixa de cima: grade e temporizador.
+		// Faixa de cima: grade e temporizador (somem gravando).
 		float barY = y + 4, barH = 20;
+		boolean recording = os.recording();
 		boolean grid = settings.cameraGrid();
-		boolean gridDown = hit("grid", x + MARGIN, barY, 30, barH, PhoneSound.SELECT,
-			() -> os.changeSettings(st -> st.setCameraGrid(!st.cameraGrid())));
-		drawGridIcon(g, x + MARGIN + 15, barY + barH / 2f, grid, gridDown);
-		int timer = settings.cameraTimer();
-		float tw = 40;
-		boolean timerDown = hit("timer", x + w - MARGIN - tw, barY, tw, barH, PhoneSound.SELECT,
-			() -> os.changeSettings(st -> st.setCameraTimer(nextTimer(st.cameraTimer()))));
-		drawTimerButton(g, x + w - MARGIN - tw, barY, tw, barH, timer, timerDown);
+		if (!recording) {
+			boolean gridDown = hit("grid", x + MARGIN, barY, 30, barH, PhoneSound.SELECT,
+				() -> os.changeSettings(st -> st.setCameraGrid(!st.cameraGrid())));
+			drawGridIcon(g, x + MARGIN + 15, barY + barH / 2f, grid, gridDown);
+			int timer = settings.cameraTimer();
+			float tw = 40;
+			boolean timerDown = hit("timer", x + w - MARGIN - tw, barY, tw, barH, PhoneSound.SELECT,
+				() -> os.changeSettings(st -> st.setCameraTimer(nextTimer(st.cameraTimer()))));
+			drawTimerButton(g, x + w - MARGIN - tw, barY, tw, barH, timer, timerDown);
+		}
 
-		// Visor na mesma proporção da foto (4:3), então o que se vê é o que fica.
-		float vw = w - 2 * MARGIN, vh = vw * PhoneCamera.ASPECT_H / PhoneCamera.ASPECT_W;
+		// Visor na mesma proporção da foto (4:3), então o que se vê é o que fica. No modo Vídeo (1.6), um visor 16:9 (a proporção do clipe)
+		// no meio da mesma área, com faixas pretas, para nada mais mudar de lugar ao trocar de modo.
+		float vw = w - 2 * MARGIN, area = vw * PhoneCamera.ASPECT_H / PhoneCamera.ASPECT_W, vh = area;
 		float vx = x + MARGIN, vy = barY + barH + 4;
-		BufferedImage preview = os.cameraPreview();
+		boolean video = os.cameraVideo;
 		g.setColor(Color.BLACK);
-		g.fill(new RoundRectangle2D.Float(vx, vy, vw, vh, 6, 6));
+		g.fill(new RoundRectangle2D.Float(vx, vy, vw, area, 6, 6));
+		if (video) {
+			vh = vw * PhoneCamera.VIDEO_H / PhoneCamera.VIDEO_W;
+			vy += (area - vh) / 2f;
+		}
+		BufferedImage preview = os.cameraPreview();
 		if (preview != null && os.cameraSelfie) {
 			// Frontal: o visor é um espelho, como em qualquer celular; a foto salva sai sem espelhar (vem do quadro do jogo).
 			java.awt.geom.AffineTransform t = g.getTransform();
@@ -110,6 +120,12 @@ final class CameraApp extends AppContent {
 		if (countdown > 0) {
 			drawCountdown(g, countdown, os.cameraCountdownPhase(), vx + vw / 2f, vy + vh / 2f);
 		}
+		if (recording) {
+			drawRecordingTime(g, os, vx + 6, vy + 6);
+		}
+		// Daqui para baixo, o mesmo lugar nos dois modos.
+		vy = barY + barH + 4;
+		vh = area;
 
 		// Linha de estado e a faixa de comandos.
 		float stateY = vy + vh + 12;
@@ -120,7 +136,12 @@ final class CameraApp extends AppContent {
 			Ui.centered(g, status, x + w / 2f, stateY);
 		}
 
-		float shutterY = Math.min(y + h - 36, stateY + 34);
+		// Com o seletor Foto | Vídeo (só se o servidor aceita clipes), o disparador desce um pouco para caber a linha de estado e o seletor.
+		boolean modes = os.videoAvailable();
+		float shutterY = Math.min(y + h - 36, stateY + (modes ? 46 : 34));
+		if (modes && !recording) {
+			drawModes(g, os, x + w / 2f, stateY + 15);
+		}
 		drawShutter(g, os, x + w / 2f, shutterY, accent);
 
 		// Última foto da galeria, no canto: toque abre a Galeria. Logo depois de um disparo, a foto tirada ocupa o lugar até a de verdade
@@ -129,12 +150,23 @@ final class CameraApp extends AppContent {
 		double sinceShot = os.time - os.flashAt;
 		BufferedImage pending = os.shotFrame != null && sinceShot < PENDING_THUMB_SECONDS
 			&& (data.gallery.isEmpty() ? -1 : data.gallery.getFirst().id()) == os.shotGalleryTop ? os.shotFrame : null;
-		if (!data.gallery.isEmpty() || pending != null) {
+		// O último item da galeria, foto ou clipe (1.6: depois de gravar um clipe, é ele que aparece aqui).
+		long lastId = -1, lastTime = Long.MIN_VALUE;
+		if (!data.gallery.isEmpty()) {
+			lastId = data.gallery.getFirst().id();
+			lastTime = data.gallery.getFirst().time();
+		}
+		for (PhoneData.GalleryClip c : data.clips) {
+			if (c.time() > lastTime) {
+				lastId = c.id();
+				lastTime = c.time();
+			}
+		}
+		if (!recording && (lastId >= 0 || pending != null)) {
 			boolean down = hit("last", tx, ty, ts, ts, PhoneSound.ICON_TAP, () -> os.launch("gallery"));
 			BufferedImage thumb = pending;
-			if (thumb == null) {
-				PhoneData.GalleryPhoto last = data.gallery.getFirst();
-				thumb = data.photos.thumb(last.id(), os.backend, os.time);
+			if (thumb == null && lastId >= 0) {
+				thumb = data.photos.thumb(lastId, os.backend, os.time);
 			}
 			boolean flying = pending != null && sinceShot < PhoneOS.SHOT_ANIMATION;
 			if (!flying) {
@@ -150,13 +182,15 @@ final class CameraApp extends AppContent {
 			g.draw(new RoundRectangle2D.Float(tx, ty, ts, ts, 6, 6));
 		}
 
-		// Virar a câmera (traseira / frontal), do outro lado do disparador.
+		// Virar a câmera (traseira / frontal), do outro lado do disparador (não no meio de uma gravação).
 		float fx = x + w - MARGIN - 6 - ts / 2f;
-		boolean flipDown = hit("flip", fx - ts / 2f, shutterY - ts / 2f, ts, ts, PhoneSound.BUTTON, () -> {
-			os.cameraSelfie = !os.cameraSelfie;
-			os.markDirty();
-		});
-		drawFlip(g, fx, shutterY, ts, os.cameraSelfie, flipDown);
+		if (!recording) {
+			boolean flipDown = hit("flip", fx - ts / 2f, shutterY - ts / 2f, ts, ts, PhoneSound.BUTTON, () -> {
+				os.cameraSelfie = !os.cameraSelfie;
+				os.markDirty();
+			});
+			drawFlip(g, fx, shutterY, ts, os.cameraSelfie, flipDown);
+		}
 
 		drawShot(g, os, vx, vy, vw, vh, tx, ty, ts);
 	}
@@ -330,8 +364,18 @@ final class CameraApp extends AppContent {
 		if (data.photoQuotaBytes <= 0) {
 			return Lang.t("handyphone.camera.status.off");
 		}
+		if (os.clipsBusy()) {
+			return Lang.t("handyphone.camera.status.clip_saving");
+		}
 		if (os.photosBusy()) {
 			return Lang.t("handyphone.camera.status.uploading");
+		}
+		// No modo Vídeo vale a cota de clipes (separada da de fotos): uma galeria de fotos cheia não impede gravar.
+		if (os.cameraVideo && data.clipQuotaBytes > 0) {
+			if (data.clipUsedBytes >= data.clipQuotaBytes) {
+				return Lang.t("handyphone.camera.status.clip_full");
+			}
+			return data.clipUsedBytes >= data.clipQuotaBytes * ALMOST_FULL ? Lang.t("handyphone.camera.status.clip_almost_full") : "";
 		}
 		if (data.photoUsedBytes >= data.photoQuotaBytes) {
 			return Lang.t("handyphone.camera.status.full");
@@ -363,11 +407,67 @@ final class CameraApp extends AppContent {
 		g.draw(new Line2D.Float(x + w / 2f, y + h / 2f - 4, x + w / 2f, y + h / 2f + 4));
 	}
 
+	private static final Color RECORD = new Color(0xE5483F), RECORD_DOWN = new Color(0xB8322B);
+
+	/** "FOTO  VÍDEO": o modo escolhido em amarelo, como nos celulares. */
+	private void drawModes(Graphics2D g, PhoneOS os, float cx, float baseline) {
+		g.setFont(Ui.font(Font.BOLD, 7.4f));
+		String photo = Lang.t("handyphone.camera.mode.photo"), video = Lang.t("handyphone.camera.mode.video");
+		float pw = Ui.textWidth(g, photo), vw = Ui.textWidth(g, video), gap = 16;
+		float px = cx - gap / 2f - pw, vx = cx + gap / 2f;
+		boolean photoDown = hit("mode:photo", px - 6, baseline - 11, pw + 12, 16, PhoneSound.SELECT, () -> os.setCameraVideo(false));
+		boolean videoDown = hit("mode:video", vx - 6, baseline - 11, vw + 12, 16, PhoneSound.SELECT, () -> os.setCameraVideo(true));
+		g.setColor(!os.cameraVideo ? ACTIVE : photoDown ? CONTROL_OFF : CONTROL);
+		Ui.text(g, photo, px, baseline);
+		g.setColor(os.cameraVideo ? ACTIVE : videoDown ? CONTROL_OFF : CONTROL);
+		Ui.text(g, video, vx, baseline);
+	}
+
+	/** Gravando: ponto vermelho (pisca) e "0:03 / 0:10" numa pílula escura, no canto do visor. */
+	private static void drawRecordingTime(Graphics2D g, PhoneOS os, float x, float y) {
+		int done = (int) os.recordingSeconds(), max = os.data.clipMaxSeconds;
+		String text = Lang.t("handyphone.camera.recording", clock(done), clock(max));
+		g.setFont(Ui.font(Font.BOLD, 7.4f));
+		float tw = Ui.textWidth(g, text), pw = tw + 20, ph = 14;
+		Composite old = g.getComposite();
+		g.setComposite(AlphaComposite.SrcOver.derive(0.55f));
+		g.setColor(Color.BLACK);
+		g.fill(new RoundRectangle2D.Float(x, y, pw, ph, ph, ph));
+		g.setComposite(old);
+		boolean on = (os.time % 1.0) < 0.6;
+		g.setColor(on ? RECORD : new Color(0x7A2A26));
+		g.fill(new Ellipse2D.Float(x + 5, y + ph / 2f - 3, 6, 6));
+		g.setColor(Color.WHITE);
+		Ui.text(g, text, x + 15, y + ph / 2f + 2.6f);
+	}
+
+	private static String clock(int seconds) {
+		return seconds / 60 + ":" + (seconds % 60 < 10 ? "0" : "") + seconds % 60;
+	}
+
 	private void drawShutter(Graphics2D g, PhoneOS os, float cx, float cy, Color accent) {
 		boolean down = hit("shutter", cx - 22, cy - 22, 44, 44, null, os::shutterPressed);
 		g.setColor(Color.WHITE);
 		g.setStroke(new BasicStroke(2.2f));
 		g.draw(new Ellipse2D.Float(cx - 19, cy - 19, 38, 38));
+		if (os.recording()) {
+			// Gravando: o anel enche em vermelho até o limite do servidor; o miolo é o quadrado de parar.
+			float p = (float) Math.min(1, os.recordingSeconds() / Math.max(1, os.data.clipMaxSeconds));
+			g.setColor(RECORD);
+			g.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+			g.draw(new Arc2D.Float(cx - 19, cy - 19, 38, 38, 90, -360 * p, Arc2D.OPEN));
+			g.setColor(down ? RECORD_DOWN : RECORD);
+			float q = down ? 8 : 9;
+			g.fill(new RoundRectangle2D.Float(cx - q, cy - q, q * 2, q * 2, 4, 4));
+			return;
+		}
+		if (os.cameraVideo && os.cameraCountdown() <= 0) {
+			// Modo Vídeo: o miolo é vermelho, como em qualquer celular.
+			g.setColor(down ? RECORD_DOWN : RECORD);
+			float r = down ? 13 : 15;
+			g.fill(new Ellipse2D.Float(cx - r, cy - r, r * 2, r * 2));
+			return;
+		}
 		if (os.cameraCountdown() > 0) {
 			// Contando: o miolo vira um quadrado vermelho (tocar cancela), como num celular.
 			g.setColor(down ? new Color(0xB8322B) : new Color(0xE5483F));

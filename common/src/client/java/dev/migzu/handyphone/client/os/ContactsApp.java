@@ -112,12 +112,28 @@ final class ContactsApp extends AppContent {
 		RoundRectangle2D card = new RoundRectangle2D.Float(rx, y + 8, rw, 36, 8, 8);
 		g.setColor(accent);
 		g.fill(card);
+		// Foto de perfil (1.5): tocar escolhe outra na Galeria (só com servidor que tem fotos de perfil).
+		float tx = rx + 8;
+		if (os.avatarsAvailable() && !os.data.number.isEmpty()) {
+			float ar = 12f, acx = rx + 6 + ar, acy = y + 26;
+			boolean down = hit("my_avatar", acx - ar - 2, acy - ar - 2, 2 * ar + 4, 2 * ar + 4, PhoneSound.BUTTON,
+				() -> os.startAvatarPick(dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, 0));
+			g.setColor(new Color(255, 255, 255, 90));
+			g.fill(new java.awt.geom.Ellipse2D.Float(acx - ar - 1.2f, acy - ar - 1.2f, 2 * ar + 2.4f, 2 * ar + 2.4f));
+			avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, os.data.number, os.data.number, Lang.t("handyphone.messages.info.you"), acx, acy, ar);
+			// Selinho de câmera no canto.
+			g.setColor(down ? Ui.shade(accent, 0.7f) : Color.WHITE);
+			g.fill(new java.awt.geom.Ellipse2D.Float(acx + ar - 8, acy + ar - 8, 9, 9));
+			g.setColor(accent);
+			g.fill(new RoundRectangle2D.Float(acx + ar - 6.3f, acy + ar - 5.6f, 5.6f, 4.2f, 1.2f, 1.2f));
+			tx = acx + ar + 7;
+		}
 		g.setColor(new Color(255, 255, 255, 200));
 		g.setFont(Ui.font(Font.BOLD, 7.2f));
-		Ui.text(g, Lang.t("handyphone.contacts.my_number"), rx + 8, y + 21);
+		Ui.text(g, Lang.t("handyphone.contacts.my_number"), tx, y + 21);
 		g.setColor(Color.WHITE);
 		g.setFont(Ui.font(Font.BOLD, 15f));
-		Ui.text(g, os.data.number.isEmpty() ? Lang.t("handyphone.contacts.no_signal") : PhoneData.formatNumber(os.data.number), rx + 8, y + 38);
+		Ui.text(g, os.data.number.isEmpty() ? Lang.t("handyphone.contacts.no_signal") : PhoneData.formatNumber(os.data.number), tx, y + 38);
 		if (!os.data.number.isEmpty()) {
 			copyButton(g, os, rx + rw - 30, y + 13, 24);
 		}
@@ -151,7 +167,7 @@ final class ContactsApp extends AppContent {
 			boolean editDown = hit("edit:" + num, rx + rw - 34, Math.max(ry, top), 34, ROW_H - 2, PhoneSound.BUTTON, () -> edit(os, num, num));
 			g.setColor(down ? PRESSED : Color.WHITE);
 			g.fill(new RoundRectangle2D.Float(rx, ry, rw, ROW_H - 2, 8, 8));
-			avatar(g, num, contact.getValue(), rx + 14, ry + ROW_H / 2f - 1, 9);
+			avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, num, num, contact.getValue(), rx + 14, ry + ROW_H / 2f - 1, 9);
 			g.setColor(INK);
 			g.setFont(Ui.font(Font.BOLD, 9.2f));
 			Ui.text(g, fit(g, contact.getValue(), rw - 90), rx + 28, ry + 12.5f);
@@ -223,7 +239,7 @@ final class ContactsApp extends AppContent {
 			String num = numbers.get(i);
 			g.setColor(Color.WHITE);
 			g.fill(new RoundRectangle2D.Float(rx, ry, rw, ROW_H - 2, 8, 8));
-			avatar(g, num, os.data.displayName(num), rx + 14, ry + ROW_H / 2f - 1, 9);
+			avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, num, num, os.data.displayName(num), rx + 14, ry + ROW_H / 2f - 1, 9);
 			g.setColor(INK);
 			g.setFont(Ui.font(Font.BOLD, 9.2f));
 			Ui.text(g, fit(g, os.data.displayName(num), rw - 92), rx + 28, ry + 12.5f);

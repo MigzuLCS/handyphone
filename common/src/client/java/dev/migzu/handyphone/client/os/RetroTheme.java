@@ -49,7 +49,6 @@ final class RetroTheme extends Theme {
 	private static final Color INK = new Color(0x1D1D22);
 	private static final Color BLUE_1 = new Color(0x6AA8F0), BLUE_2 = new Color(0x1F4FA8);
 
-	private BufferedImage wallpaper;
 
 	@Override
 	String id() {
@@ -184,7 +183,7 @@ final class RetroTheme extends Theme {
 		float u = clamp01(os.unlock.f());
 		float a = clamp01(os.appOpen.f());
 
-		drawWallpaper(g, pixelScale);
+		drawWallpaper(g, os, pixelScale);
 		if (!homeCovered(os, a)) {
 			if (u > 0.001f) {
 				drawHome(g, os, u);
@@ -197,6 +196,7 @@ final class RetroTheme extends Theme {
 			drawApp(g, os, os.apps.get(os.openApp), a);
 		}
 		drawStatusBar(g, os);
+		os.drawGarland(g, SX + 2, SY + STATUS_H + 1f, SW - 4, a);
 
 		// Reflexo do vidro e leve escurecimento nas bordas, como um LCD antigo.
 		g.setPaint(new GradientPaint(SX, SY, new Color(255, 255, 255, 22), SX + SW * 0.7f, SY + SH * 0.35f, new Color(255, 255, 255, 0)));
@@ -264,32 +264,21 @@ final class RetroTheme extends Theme {
 		g.draw(new java.awt.geom.Line2D.Float(FACE_W - 56, KEY_CY, FACE_W - 40, KEY_CY));
 	}
 
-	private void drawWallpaper(Graphics2D g, float pixelScale) {
-		int w = Math.round(FACE_W * pixelScale), h = Math.round(FACE_H * pixelScale);
-		if (wallpaper == null || wallpaper.getWidth() != w) {
-			wallpaper = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
-			Graphics2D wg = wallpaper.createGraphics();
-			wg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-			wg.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
-			wg.scale(pixelScale, pixelScale);
-			float cx = SX + SW * 0.62f, cy = SY + SH * 0.40f;
-			wg.setPaint(new RadialGradientPaint(cx, cy, 300, new float[] {0f, 0.45f, 1f},
-				new Color[] {new Color(0xFFD23A), new Color(0xF9A30F), new Color(0xD86A00)}));
-			wg.fillRect(0, 0, FACE_W, FACE_H);
-			// Anéis pontilhados saindo do canto, como os papéis de parede da época.
-			float ox = SX + SW + 20, oy = SY + SH - 40;
-			for (int i = 1; i <= 14; i++) {
-				float r = i * 24f;
-				wg.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[] {0.1f, 5.2f}, i * 1.3f));
-				wg.setColor(new Color(255, 236, 150, i % 2 == 0 ? 120 : 70));
-				wg.draw(new Ellipse2D.Float(ox - r, oy - r, r * 2, r * 2));
-			}
-			wg.dispose();
+	@Override
+	void paintDefaultWallpaper(Graphics2D wg) {
+		wg.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+		float cx = SX + SW * 0.62f, cy = SY + SH * 0.40f;
+		wg.setPaint(new RadialGradientPaint(cx, cy, 300, new float[] {0f, 0.45f, 1f},
+			new Color[] {new Color(0xFFD23A), new Color(0xF9A30F), new Color(0xD86A00)}));
+		wg.fillRect(0, 0, FACE_W, FACE_H);
+		// Anéis pontilhados saindo do canto, como os papéis de parede da época.
+		float ox = SX + SW + 20, oy = SY + SH - 40;
+		for (int i = 1; i <= 14; i++) {
+			float r = i * 24f;
+			wg.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[] {0.1f, 5.2f}, i * 1.3f));
+			wg.setColor(new Color(255, 236, 150, i % 2 == 0 ? 120 : 70));
+			wg.draw(new Ellipse2D.Float(ox - r, oy - r, r * 2, r * 2));
 		}
-		AffineTransform t = g.getTransform();
-		g.scale(1 / pixelScale, 1 / pixelScale);
-		g.drawImage(wallpaper, 0, 0, null);
-		g.setTransform(t);
 	}
 
 	private void drawStatusBar(Graphics2D g, PhoneOS os) {
@@ -446,7 +435,7 @@ final class RetroTheme extends Theme {
 			g.setColor(INK);
 			g.setFont(font(Font.BOLD, 9.5f));
 			// Mensagens não lidas; as chamadas ganham número de verdade na fase das ligações.
-			String count = i == 0 ? Integer.toString(Math.min(99, os.unreadTotal())) : "0";
+			String count = i == 0 ? Integer.toString(Math.min(99, os.iconBadge("messages"))) : Integer.toString(Math.min(99, os.iconBadge("phone")));
 			Ui.text(g, count, bx + bw - 9 - Ui.textWidth(g, count), by + 12.4f);
 		}
 		g.setComposite(old);

@@ -492,7 +492,7 @@ final class MapApp extends AppContent {
 				String name = data.displayName(l.number());
 				g.setColor(Color.WHITE);
 				g.fill(new Ellipse2D.Float(px - 8.5f, py - 8.5f, 17, 17));
-				avatar(g, l.number(), name, px, py, 7.2f);
+				avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, l.number(), l.number(), name, px, py, 7.2f);
 				markers.add(new Marker(px, py, new Sel(name, l.dimension(), l.x(), true, l.y(), l.z(), l.number())));
 			}
 		}
@@ -955,7 +955,7 @@ final class MapApp extends AppContent {
 			});
 			g.setColor(down ? PRESSED : Color.WHITE);
 			g.fill(new RoundRectangle2D.Float(rx, ry, rw, rowH - 2, 8, 8));
-			avatar(g, c.group ? "g" + c.id : String.valueOf(os.data.peerOf(c)), c.group ? "#" : title, rx + 14, ry + rowH / 2f - 1, 9);
+			avatar(g, os, c.group ? dev.migzu.handyphone.net.PhonePayloads.AVATAR_GROUP : dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, c.group ? String.valueOf(c.id) : String.valueOf(os.data.peerOf(c)), c.group ? "g" + c.id : String.valueOf(os.data.peerOf(c)), c.group ? "#" : title, rx + 14, ry + rowH / 2f - 1, 9);
 			g.setColor(INK);
 			g.setFont(Ui.font(Font.BOLD, 8.8f));
 			Ui.text(g, fit(g, title, rw - 56), rx + 29, ry + 11.5f);
@@ -1013,7 +1013,7 @@ final class MapApp extends AppContent {
 			});
 			g.setColor(down ? PRESSED : Color.WHITE);
 			g.fill(new RoundRectangle2D.Float(rx, cy, rw, 28, 8, 8));
-			avatar(g, l.number(), name, rx + 14, cy + 14, 9);
+			avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, l.number(), l.number(), name, rx + 14, cy + 14, 9);
 			g.setColor(INK);
 			g.setFont(Ui.font(Font.BOLD, 8.8f));
 			Ui.text(g, fit(g, name, rw - 36), rx + 28, cy + 12);

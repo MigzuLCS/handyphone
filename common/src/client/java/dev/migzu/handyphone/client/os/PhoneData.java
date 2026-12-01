@@ -24,6 +24,42 @@ public final class PhoneData {
 	public long photoUsedBytes, photoQuotaBytes;
 	/** O servidor aceita fotos enviadas do computador (arrastar/colar)? */
 	public boolean importAllowed = true;
+	/** Clipes de vídeo (1.6): o servidor aceita? (falso também em servidor antigo, que nem manda as regras) */
+	public boolean clipsEnabled;
+	/** O servidor aceita GIF animado do computador como clipe ({@code allowComputerGifs}). */
+	public boolean clipGifs;
+	/** Duração máxima de um clipe neste servidor, em segundos. */
+	public int clipMaxSeconds;
+	/** Cota de clipes usada e total, em bytes. */
+	public long clipUsedBytes, clipQuotaBytes;
+	/** Clipes da galeria, do mais recente para o mais antigo. */
+	public final List<GalleryClip> clips = new ArrayList<>();
+	/** Clipes vistos em conversas e no scroll.in (o servidor avisa com {@code clip_meta}): id -> duração e som. Até 2000. */
+	public final java.util.LinkedHashMap<Long, GalleryClip> clipMeta = new java.util.LinkedHashMap<>(64, 0.75f, true) {
+		@Override
+		protected boolean removeEldestEntry(java.util.Map.Entry<Long, GalleryClip> eldest) {
+			return size() > 2000;
+		}
+	};
+
+	/**
+	 * Conversas cuja última mensagem é um clipe (o servidor avisa com {@code conv_last_clip}): id da conversa -> número da mensagem. Vale só
+	 * enquanto for o {@code lastSeq} da entrada da lista.
+	 */
+	public final Map<Long, Integer> lastClips = new java.util.HashMap<>();
+
+	/** O id (de uma foto numa mensagem ou publicação) é um clipe de vídeo? Devolve os dados dele, ou null. */
+	public GalleryClip clip(long id) {
+		if (id == 0) {
+			return null;
+		}
+		for (GalleryClip c : clips) {
+			if (c.id() == id) {
+				return c;
+			}
+		}
+		return clipMeta.get(id);
+	}
 	/** O que já foi baixado de fotos (com limite de memória). */
 	public final PhotoCache photos = new PhotoCache();
 
@@ -57,6 +93,10 @@ public final class PhoneData {
 
 	/** Prefixo do texto de uma mensagem de sistema ("saiu:123456"); igual ao {@code PhonePayloads.SYSTEM_LEFT}. */
 	public static final String SYSTEM_LEFT = "saiu:";
+	/** Entrou no grupo por convite (1.5); igual ao {@code PhonePayloads.SYSTEM_JOINED}. */
+	public static final String SYSTEM_JOINED = "entrou:";
+	/** O dono renomeou o grupo (1.5): "nome:&lt;número&gt;:&lt;nome novo&gt;"; igual ao {@code PhonePayloads.SYSTEM_RENAMED}. */
+	public static final String SYSTEM_RENAMED = "nome:";
 	/** Prefixo das mensagens de sistema de chamada ("chamada:fim:75"); igual ao {@code PhonePayloads.SYSTEM_CALL}. */
 	public static final String SYSTEM_CALL = "chamada:";
 
@@ -141,6 +181,54 @@ public final class PhoneData {
 		public static final CallView NONE = new CallView(0, CALL_NONE, 0, false, 0);
 	}
 
+	/**
+	 * Contadores das bolinhas de notificação na tela do jogo (1.5), lidos pelo HUD sem a trava ({@link PhoneOS#badges()}): mensagens não
+	 * lidas, chamadas perdidas ainda não vistas no Telefone, pessoas que começaram a compartilhar a localização e ainda não foram vistas no
+	 * Mapa, curtidas e comentários (e denúncias, para administradores) no scroll.in desde a última vez no app.
+	 */
+	/** Um convite para um grupo (1.5): o grupo, o nome dele, quem convidou, quantos já estão e quando. */
+	public record Invite(long conversation, String title, String inviter, int members, long time) {
+	}
+
+	/** Informações de um grupo (1.5): dono, membros (o mais antigo primeiro), convidados pendentes e se o jogador pode mudar o grupo. */
+	public record GroupInfo(long conversation, String owner, List<String> members, List<String> pending, boolean manage) {
+	}
+
+	/** Convites pendentes (o mais novo primeiro). */
+	public final List<Invite> invites = new ArrayList<>();
+	/** O servidor sabe convidar, adicionar e renomear (mandou a lista de convites ao entrar; um servidor 1.4 nunca manda). */
+	public boolean groupsV2;
+	/** As últimas informações de grupo pedidas, ou null. */
+	public GroupInfo groupInfo;
+
+	/** Uma curtida, comentário ou denúncia (administradores) no scroll.in, para a aba Atividade (1.5; só na memória, desta sessão). */
+	public record FeedActivity(int kind, String name, long post, long time) {
+	}
+
+	/** Atividade do scroll.in, a mais nova primeiro (até {@link #MAX_FEED_ACTIVITY}). */
+	public final List<FeedActivity> feedActivity = new ArrayList<>();
+	public static final int MAX_FEED_ACTIVITY = 50;
+
+	public record Badges(int messages, int missed, int live, int feed, List<Integer> order) {
+		/** Tipos, na ordem do {@link #order}. */
+		public static final int MESSAGES = 0, MISSED = 1, LIVE = 2, FEED = 3;
+		public static final Badges NONE = new Badges(0, 0, 0, 0, List.of());
+
+		/** Quantas de um tipo. */
+		public int count(int type) {
+			return switch (type) {
+				case MESSAGES -> messages;
+				case MISSED -> missed;
+				case LIVE -> live;
+				default -> feed;
+			};
+		}
+
+		public boolean any() {
+			return messages > 0 || missed > 0 || live > 0 || feed > 0;
+		}
+	}
+
 	/** Um local salvo; {@code color} é o índice na paleta de {@link Geo#placeColor}. */
 	public record Place(long id, String name, String dimension, int x, boolean hasY, int y, int z, int color) {
 	}
@@ -213,10 +301,15 @@ public final class PhoneData {
 
 		/** Texto curto para avisos e listas: a própria mensagem, "Foto" ou "Localização". */
 		public String preview() {
+			return preview(false);
+		}
+
+		/** @param clip a foto da mensagem é um clipe de vídeo ("Clipe" em vez de "Foto") */
+		public String preview(boolean clip) {
 			if (loc != null) {
 				return !loc.label().isEmpty() ? Lang.t("handyphone.preview.place", loc.label()) : Lang.t(loc.stamped() ? "handyphone.preview.location" : "handyphone.preview.pin");
 			}
-			return text.isEmpty() && photo != 0 ? Lang.t("handyphone.preview.photo") : text;
+			return text.isEmpty() && photo != 0 ? Lang.t(clip ? "handyphone.preview.clip" : "handyphone.preview.photo") : text;
 		}
 	}
 
@@ -236,6 +329,10 @@ public final class PhoneData {
 
 	/** Informações já recebidas, por foto (pedidas ao abrir o painel "i"). */
 	public final java.util.Map<Long, PhotoInfo> photoInfo = new java.util.HashMap<>();
+
+	/** Um clipe de vídeo da galeria (1.6). */
+	public record GalleryClip(long id, long time, int size, int durationMs, boolean audio) {
+	}
 
 	public record GalleryPhoto(long id, long time, int size) {
 	}
@@ -371,6 +468,13 @@ public final class PhoneData {
 		if (raw.startsWith(SYSTEM_LEFT)) {
 			return Lang.t("handyphone.system.left", displayName(raw.substring(SYSTEM_LEFT.length())));
 		}
+		if (raw.startsWith(SYSTEM_JOINED)) {
+			return Lang.t("handyphone.system.joined", displayName(raw.substring(SYSTEM_JOINED.length())));
+		}
+		if (raw.startsWith(SYSTEM_RENAMED)) {
+			String[] parts = raw.substring(SYSTEM_RENAMED.length()).split(":", 2);
+			return Lang.t("handyphone.system.renamed", displayName(parts[0]), parts.length > 1 ? parts[1] : "");
+		}
 		if (raw.startsWith(SYSTEM_CALL)) {
 			String[] parts = raw.substring(SYSTEM_CALL.length()).split(":", 2);
 			String arg = parts.length > 1 ? parts[1] : "";
@@ -405,12 +509,29 @@ public final class PhoneData {
 		return h > 0 ? String.format("%d:%02d:%02d", h, m, s) : String.format("%02d:%02d", m, s);
 	}
 
+	/**
+	 * A última mensagem da conversa é um clipe? Pelo aviso do servidor ({@link #lastClips}) ou, se a mensagem já está no celular (chegou
+	 * ao vivo ou a conversa foi aberta), pelo id dela.
+	 */
+	boolean lastIsClip(Conversation c) {
+		Integer seq = lastClips.get(c.id);
+		if (seq != null && seq == c.lastSeq) {
+			return true;
+		}
+		if (!c.messages.isEmpty()) {
+			Message m = c.messages.getLast();
+			return m.seq() == c.lastSeq && clip(m.photo()) != null;
+		}
+		return false;
+	}
+
 	/** O texto que a lista mostra como última mensagem de uma conversa. */
 	public String lastPreview(Conversation c) {
 		if (c.lastSender.isEmpty() && (c.lastText.startsWith(SYSTEM_LEFT) || c.lastText.startsWith(SYSTEM_CALL))) {
 			return systemText(c.lastText);
 		}
-		String text = c.lastLocation ? Lang.t("handyphone.preview.location") : c.lastText.isEmpty() && c.lastPhoto ? Lang.t("handyphone.preview.photo") : c.lastText;
+		String text = c.lastLocation ? Lang.t("handyphone.preview.location")
+			: c.lastText.isEmpty() && c.lastPhoto ? Lang.t(lastIsClip(c) ? "handyphone.preview.clip" : "handyphone.preview.photo") : c.lastText;
 		if (text.isEmpty()) {
 			return Lang.t("handyphone.preview.empty");
 		}

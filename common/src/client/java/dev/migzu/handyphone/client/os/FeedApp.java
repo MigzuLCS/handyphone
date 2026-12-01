@@ -24,7 +24,7 @@ import java.util.List;
  * Tudo vem do servidor; o celular só pede e desenha.
  */
 final class FeedApp extends AppContent {
-	private enum View { FEED, POST, PROFILE, PICK, CAPTION }
+	private enum View { FEED, POST, PROFILE, PICK, CAPTION, ACTIVITY }
 
 	private static final float MARGIN = 6f, CARD_GAP = 10f, BAR_H = 24f;
 	private static final int GRID_COLUMNS = 3;
@@ -37,7 +37,12 @@ final class FeedApp extends AppContent {
 	/** Telas anteriores, para o voltar (feed -> perfil -> publicação -> perfil...). */
 	private final ArrayDeque<View> stack = new ArrayDeque<>();
 	private final ArrayDeque<Long> postStack = new ArrayDeque<>();
-	private float feedScroll, feedMax, postScroll, postMax, profileScroll, profileMax, pickScroll, pickMax;
+	private float feedScroll, feedMax, postScroll, postMax, profileScroll, profileMax, pickScroll, pickMax, activityScroll, activityMax;
+
+	/** A aba Atividade está à vista (a curtida que chega com ela aberta já foi vista). */
+	boolean showingActivity() {
+		return view == View.ACTIVITY && menuPost == null;
+	}
 	/** Publicação aberta (id). */
 	private long postId;
 	/** De onde veio a publicação aberta (para achar a versão mais nova dela). */
@@ -120,6 +125,7 @@ final class FeedApp extends AppContent {
 			case POST -> postScroll = roll(os, postScroll, d, postMax);
 			case PROFILE -> profileScroll = roll(os, profileScroll, d, profileMax);
 			case PICK -> pickScroll = roll(os, pickScroll, d, pickMax);
+			case ACTIVITY -> activityScroll = roll(os, activityScroll, d, activityMax);
 			default -> { }
 		}
 	}
@@ -140,6 +146,7 @@ final class FeedApp extends AppContent {
 			case PROFILE -> drawProfile(g, os, x, y, w, h, accent);
 			case PICK -> drawPick(g, os, x, y, w, h, accent);
 			case CAPTION -> drawCaption(g, os, x, y, w, h, accent);
+			case ACTIVITY -> drawActivity(g, os, x, y, w, h, accent);
 		}
 		if (menuPost != null) {
 			drawMenu(g, os, x, y, w, h, accent);
@@ -221,10 +228,15 @@ final class FeedApp extends AppContent {
 		g.fill(new RoundRectangle2D.Float(px, y + 4, pw, 15, 15, 15));
 		g.setColor(Color.WHITE);
 		Ui.centered(g, label, px + pw / 2f, y + 14.2f);
+		float heartX = px - 6;
+		if (!data.feedMe.isEmpty()) {
+			heartX = px - 6 - 15 - 6;
+		}
+		drawActivityButton(g, os, heartX - 15, y + 4, accent);
 		if (!data.feedMe.isEmpty()) {
 			float r = 7.5f, cx = px - 6 - r, cy = y + 11.5f;
 			boolean me = hit("me", cx - r - 2, cy - r - 2, 2 * r + 4, 2 * r + 4, PhoneSound.BUTTON, () -> openProfile(os, data.feedMe, data.feedMeName));
-			avatar(g, data.feedMe, data.feedMeName, cx, cy, r);
+			avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_FEED, data.feedMe, data.feedMe, data.feedMeName, cx, cy, r);
 			if (me) {
 				g.setColor(new Color(0, 0, 0, 60));
 				g.fill(new Ellipse2D.Float(cx - r, cy - r, 2 * r, 2 * r));
@@ -240,7 +252,7 @@ final class FeedApp extends AppContent {
 		float[] heights = new float[list.posts.size()];
 		float total = 6;
 		for (int i = 0; i < heights.length; i++) {
-			heights[i] = cardHeight(g, list.posts.get(i), cw);
+			heights[i] = cardHeight(g, os, list.posts.get(i), cw);
 			total += heights[i] + CARD_GAP;
 		}
 		float footer = list.more || list.loading ? 26 : 8;
@@ -284,8 +296,19 @@ final class FeedApp extends AppContent {
 		return cw * 0.75f;
 	}
 
-	private static float cardHeight(Graphics2D g, FeedPost post, float cw) {
-		float h = 24 + photoHeight(cw) + 22;
+	/** A imagem da publicação: 4:3 para fotos e 16:9 para clipes (1.6: o vídeo inteiro, sem cortar as laterais). */
+	private static float photoHeight(PhoneOS os, FeedPost post, float cw) {
+		if (os.data.clip(post.photo()) != null) {
+			// Clipe: o formato dele (pela miniatura; 16:9 enquanto não chega), de 16:9 até 4:5 em pé (mais alto é cortado em cima e embaixo).
+			BufferedImage thumb = os.data.photos.peekThumb(post.photo());
+			float ratio = thumb != null ? (float) thumb.getHeight() / thumb.getWidth() : 9f / 16f;
+			return cw * Math.max(9f / 16f, Math.min(1.25f, ratio));
+		}
+		return photoHeight(cw);
+	}
+
+	private static float cardHeight(Graphics2D g, PhoneOS os, FeedPost post, float cw) {
+		float h = 24 + photoHeight(os, post, cw) + 22;
 		if (!post.caption().isEmpty()) {
 			g.setFont(Ui.font(Font.PLAIN, 8f));
 			h += 11 * wrap(g, post.name() + "  " + post.caption(), cw - 8, 2).size();
@@ -299,11 +322,17 @@ final class FeedApp extends AppContent {
 		g.setColor(Color.WHITE);
 		g.fill(new RoundRectangle2D.Float(x, y, w, h, 10, 10));
 		authorRow(g, os, post, x, y, w, clipTop, clipH, accent);
-		float py = y + 24, ph = photoHeight(w);
+		float py = y + 24, ph = photoHeight(os, post, w);
 		BufferedImage img = image(os, post.photo());
 		float vy = Math.max(py, clipTop), vh = Math.min(py + ph, clipTop + clipH) - vy;
-		boolean down = vh > 2 && hit("post:" + post.id(), x, vy, w, vh, PhoneSound.LIST_ITEM, () -> openPost(os, list, post.id()));
-		photo(g, os, img, post.photo(), x, py, w, ph, 0);
+		boolean down = false;
+		if (os.data.clip(post.photo()) != null) {
+			// Clipe (1.6): toca ali mesmo, no cartão; os comentários abrem a publicação, como sempre.
+			ClipViewer.drawInline(this, g, os, post.photo(), img, x, py, w, ph, 0, accent, "clip:" + post.id(), vy, vy + vh);
+		} else {
+			down = vh > 2 && hit("post:" + post.id(), x, vy, w, vh, PhoneSound.LIST_ITEM, () -> openPost(os, list, post.id()));
+			photo(g, os, img, post.photo(), x, py, w, ph, 0);
+		}
 		if (down) {
 			g.setColor(new Color(0, 0, 0, 50));
 			g.fill(new Rectangle2D.Float(x, py, w, ph));
@@ -345,7 +374,7 @@ final class FeedApp extends AppContent {
 		float nameW = Ui.textWidth(g, name);
 		boolean down = vh > 2 && hit("author:" + post.id(), x + 2, vy, 22 + nameW, vh, PhoneSound.LIST_ITEM,
 			() -> openProfile(os, post.author(), post.name()));
-		avatar(g, post.author(), post.name(), x + 12, cy, 7.5f);
+		avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_FEED, post.author(), post.author(), post.name(), x + 12, cy, 7.5f);
 		g.setColor(down ? MUTED : INK);
 		Ui.text(g, name, x + 23, cy + 3);
 		g.setColor(MUTED);
@@ -421,6 +450,135 @@ final class FeedApp extends AppContent {
 			});
 	}
 
+	// ------------------------------------------------------------------ atividade (1.5)
+
+	/** Botão de coração na barra de cima: abre a Atividade; o selo mostra o que ainda não foi visto. */
+	private void drawActivityButton(Graphics2D g, PhoneOS os, float bx, float by, Color accent) {
+		float s = 15;
+		boolean down = hit("activity", bx, by, s, s, PhoneSound.BUTTON, () -> openActivity(os));
+		g.setColor(down ? new Color(0xE4E6EC) : new Color(0xF0F1F5));
+		g.fill(new Ellipse2D.Float(bx, by, s, s));
+		heart(g, bx + s / 2f, by + s / 2f + 0.5f, 4.2f, new Color(0xEC4899));
+		int n = os.iconBadge("feed");
+		if (n > 0) {
+			String t = n > 9 ? "9+" : String.valueOf(n);
+			g.setFont(Ui.font(Font.BOLD, 6f));
+			float tw = Math.max(9, Ui.textWidth(g, t) + 4), tx = bx + s - tw / 2f, ty = by - 2;
+			g.setColor(new Color(0xE5392E));
+			g.fill(new RoundRectangle2D.Float(tx, ty, tw, 9, 9, 9));
+			g.setColor(Color.WHITE);
+			Ui.centered(g, t, tx + tw / 2f, ty + 6.6f);
+		}
+	}
+
+	/** Coração cheio centrado em (cx, cy), com {@code r} de meia largura. */
+	private static void heart(Graphics2D g, float cx, float cy, float r, Color c) {
+		java.awt.geom.Path2D p = new java.awt.geom.Path2D.Float();
+		p.moveTo(cx, cy + r);
+		p.curveTo(cx - r * 1.6f, cy - r * 0.2f, cx - r * 0.9f, cy - r * 1.5f, cx, cy - r * 0.55f);
+		p.curveTo(cx + r * 0.9f, cy - r * 1.5f, cx + r * 1.6f, cy - r * 0.2f, cx, cy + r);
+		g.setColor(c);
+		g.fill(p);
+	}
+
+	private void openActivity(PhoneOS os) {
+		push(View.ACTIVITY);
+		activityScroll = 0;
+		os.seenFeedActivity();
+		// As próprias publicações, para tocar numa linha e abrir a publicação dela.
+		if (!os.data.feedMe.isEmpty()) {
+			FeedList p = os.data.profile;
+			if (!os.data.feedMe.equals(p.author)) {
+				p.clear();
+				p.author = os.data.feedMe;
+			}
+			p.name = os.data.feedMeName;
+			p.loading = true;
+			p.loadingAt = os.time;
+			os.backend.feedGet(os.data.feedMe, 0);
+		}
+	}
+
+	private void drawActivity(Graphics2D g, PhoneOS os, float x, float y, float w, float h, Color accent) {
+		if (os.isAwake()) {
+			os.seenFeedActivity();
+		}
+		g.setColor(INK);
+		g.setFont(Ui.font(Font.BOLD, 10f));
+		Ui.text(g, Lang.t("handyphone.feed.activity.title"), x + MARGIN + 2, y + 14f);
+		float top = y + 23, viewH = h - 23;
+		g.setColor(LINE);
+		g.fill(new Rectangle2D.Float(x, top - 0.6f, w, 0.6f));
+		List<PhoneData.FeedActivity> items = os.data.feedActivity;
+		if (items.isEmpty()) {
+			g.setColor(MUTED);
+			g.setFont(Ui.font(Font.PLAIN, 8f));
+			float ly = top + 30;
+			for (String line : wrap(g, Lang.t("handyphone.feed.activity.empty"), w - 2 * MARGIN - 10, 4)) {
+				Ui.centered(g, line, x + w / 2f, ly);
+				ly += 11;
+			}
+			return;
+		}
+		float rowH = 30;
+		activityMax = Math.max(0, items.size() * rowH + 6 - viewH);
+		activityScroll = Math.min(activityScroll, activityMax);
+		java.awt.Shape clip = g.getClip();
+		g.clip(new Rectangle2D.Float(x, top, w, viewH));
+		for (int i = 0; i < items.size(); i++) {
+			PhoneData.FeedActivity a = items.get(i);
+			float ry = top + 3 + i * rowH - activityScroll;
+			if (ry + rowH < top || ry > top + viewH) {
+				continue;
+			}
+			float vy = Math.max(ry, top), vh = Math.min(ry + rowH - 2, top + viewH) - vy;
+			boolean down = vh > 2 && hit("act:" + i, x + MARGIN, vy, w - 2 * MARGIN, vh, PhoneSound.LIST_ITEM, () -> openActivityPost(os, a));
+			g.setColor(down ? PRESSED : Color.WHITE);
+			g.fill(new RoundRectangle2D.Float(x + MARGIN, ry, w - 2 * MARGIN, rowH - 3, 8, 8));
+			float cx = x + MARGIN + 14, cy = ry + (rowH - 3) / 2f;
+			Color kindColor = a.kind() == PhoneOS.FEED_LIKE ? new Color(0xEC4899) : a.kind() == PhoneOS.FEED_COMMENT ? new Color(0x3B82F6)
+				: new Color(0xF59E0B);
+			g.setColor(Ui.alpha(kindColor, 40));
+			g.fill(new Ellipse2D.Float(cx - 9, cy - 9, 18, 18));
+			if (a.kind() == PhoneOS.FEED_LIKE) {
+				heart(g, cx, cy + 0.5f, 4.4f, kindColor);
+			} else {
+				g.setColor(kindColor);
+				g.fill(new RoundRectangle2D.Float(cx - 5, cy - 4, 10, 7, 3, 3));
+				java.awt.geom.Path2D tail = new java.awt.geom.Path2D.Float();
+				tail.moveTo(cx - 3, cy + 2.5f);
+				tail.lineTo(cx - 4, cy + 5.5f);
+				tail.lineTo(cx, cy + 2.5f);
+				tail.closePath();
+				g.fill(tail);
+			}
+			String text = switch (a.kind()) {
+				case PhoneOS.FEED_LIKE -> Lang.t("handyphone.feed.activity.like", a.name());
+				case PhoneOS.FEED_COMMENT -> Lang.t("handyphone.feed.activity.comment", a.name());
+				default -> Lang.t("handyphone.feed.activity.report");
+			};
+			g.setColor(INK);
+			g.setFont(Ui.font(Font.PLAIN, 8f));
+			Ui.text(g, fit(g, text, w - 2 * MARGIN - 34), x + MARGIN + 28, cy - 0.5f);
+			g.setColor(MUTED);
+			g.setFont(Ui.font(Font.PLAIN, 6.8f));
+			Ui.text(g, ago(a.time()), x + MARGIN + 28, cy + 8.5f);
+		}
+		g.setClip(clip);
+	}
+
+	/** Abre a publicação da linha; se ela não está entre as carregadas (antiga ou apagada), abre o próprio perfil. */
+	private void openActivityPost(PhoneOS os, PhoneData.FeedActivity a) {
+		FeedList mine = os.data.profile;
+		if (mine.find(a.post()) != null) {
+			openPost(os, mine, a.post());
+		} else if (os.data.feed.find(a.post()) != null) {
+			openPost(os, os.data.feed, a.post());
+		} else if (!os.data.feedMe.isEmpty()) {
+			openProfile(os, os.data.feedMe, os.data.feedMeName);
+		}
+	}
+
 	// ------------------------------------------------------------------ publicação aberta
 
 	private void openPost(PhoneOS os, FeedList from, long id) {
@@ -455,7 +613,7 @@ final class FeedApp extends AppContent {
 		// Altura do conteúdo: cartão (autor, foto, ações, legenda inteira) e os comentários.
 		g.setFont(Ui.font(Font.PLAIN, 8f));
 		List<String> captionLines = post.caption().isEmpty() ? List.of() : wrap(g, post.name() + "  " + post.caption(), cw - 8, 12);
-		float ph = photoHeight(cw);
+		float ph = photoHeight(os, post, cw);
 		float content = 4 + 24 + ph + 22 + captionLines.size() * 11 + 10 + 16;
 		List<List<String>> commentLines = new ArrayList<>();
 		if (comments != null) {
@@ -474,8 +632,15 @@ final class FeedApp extends AppContent {
 		float cx = x + MARGIN, cy = y + 4 - postScroll;
 		authorRow(g, os, post, cx, cy, cw, y, viewH, accent);
 		cy += 24;
-		BufferedImage full = os.data.photos.full(post.photo(), os.backend, os.time);
-		photo(g, os, full != null ? full : os.data.photos.thumb(post.photo(), os.backend, os.time), post.photo(), cx, cy, cw, ph, 8);
+		// Clipe (1.6): toca ali mesmo, na publicação, com as curtidas e os comentários embaixo.
+		if (os.data.clip(post.photo()) != null) {
+			float hy = Math.max(cy, y), hh = Math.min(cy + ph, y + viewH) - hy;
+			ClipViewer.drawInline(this, g, os, post.photo(), os.data.photos.thumb(post.photo(), os.backend, os.time), cx, cy, cw, ph, 8, accent,
+				"post:clip", hy, hy + Math.max(0, hh));
+		} else {
+			BufferedImage full = os.data.photos.full(post.photo(), os.backend, os.time);
+			photo(g, os, full != null ? full : os.data.photos.thumb(post.photo(), os.backend, os.time), post.photo(), cx, cy, cw, ph, 8);
+		}
 		cy += ph;
 		actions(g, os, null, post, cx, cy, y, viewH, accent);
 		cy += 22 + 8;
@@ -537,7 +702,7 @@ final class FeedApp extends AppContent {
 
 	private void drawComment(Graphics2D g, PhoneOS os, FeedPost post, FeedComment c, List<String> lines, float x, float y, float w, float h,
 		float clipTop, float clipH) {
-		avatar(g, c.author(), c.name(), x + 9, y + 7, 6.5f);
+		avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_FEED, c.author(), c.author(), c.name(), x + 9, y + 7, 6.5f);
 		float ty = y + 7;
 		for (int i = 0; i < lines.size(); i++) {
 			g.setColor(INK);
@@ -606,7 +771,17 @@ final class FeedApp extends AppContent {
 	private void drawProfile(Graphics2D g, PhoneOS os, float x, float y, float w, float h, Color accent) {
 		FeedList list = os.data.profile;
 		float headH = 50;
-		avatar(g, list.author, list.name, x + MARGIN + 18, y + 24, 16);
+		boolean own = !list.author.isEmpty() && list.author.equals(os.data.feedMe);
+		if (own && os.avatarsAvailable()) {
+			hit("feed_avatar", x + MARGIN + 2, y + 8, 32, 32, PhoneSound.BUTTON, () -> os.startAvatarPick(dev.migzu.handyphone.net.PhonePayloads.AVATAR_FEED, 0));
+		}
+		avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_FEED, list.author, list.author, list.name, x + MARGIN + 18, y + 24, 16);
+		if (own && os.avatarsAvailable()) {
+			g.setColor(Color.WHITE);
+			g.fill(new Ellipse2D.Float(x + MARGIN + 26, y + 32, 10, 10));
+			g.setColor(accent);
+			g.fill(new RoundRectangle2D.Float(x + MARGIN + 28, y + 34.6f, 6, 4.6f, 1.2f, 1.2f));
+		}
 		g.setColor(INK);
 		g.setFont(Ui.font(Font.BOLD, 10.5f));
 		Ui.text(g, fit(g, list.name, w - 60), x + MARGIN + 42, y + 21);
@@ -677,6 +852,7 @@ final class FeedApp extends AppContent {
 		if (os.data.feedCameraOnly) {
 			Ui.text(g, Lang.t("handyphone.feed.pick_camera_only"), x + MARGIN + 2, y + 25f);
 		}
+		// Fotos e clipes (1.6) que o servidor aceita publicar, do mais novo ao mais velho.
 		List<GalleryPhoto> photos = new ArrayList<>();
 		java.util.Set<Long> ok = os.data.feedEligible;
 		if (ok != null) {
@@ -685,6 +861,12 @@ final class FeedApp extends AppContent {
 					photos.add(p);
 				}
 			}
+			for (PhoneData.GalleryClip c : os.data.clips) {
+				if (ok.contains(c.id())) {
+					photos.add(new GalleryPhoto(c.id(), c.time(), c.size()));
+				}
+			}
+			photos.sort((a, b) -> Long.compare(b.time(), a.time()));
 		}
 		float top = y + 31, viewH = h - 31, gap = 3;
 		float cell = (w - 2 * MARGIN - (GRID_COLUMNS - 1) * gap) / GRID_COLUMNS;
@@ -764,7 +946,7 @@ final class FeedApp extends AppContent {
 
 	/** A foto do feed: a inteira se já chegou, senão a miniatura (pedida sozinha), senão um quadro cinza. */
 	private static BufferedImage image(PhoneOS os, long photo) {
-		BufferedImage full = os.data.photos.peekFull(photo);
+		BufferedImage full = os.data.clip(photo) != null ? null : os.data.photos.peekFull(photo);
 		return full != null ? full : os.data.photos.thumb(photo, os.backend, os.time);
 	}
 
@@ -774,6 +956,14 @@ final class FeedApp extends AppContent {
 		} else {
 			g.setColor(os.data.photos.isGone(id) ? new Color(0xE9D5D5) : new Color(0xD3D5DD));
 			g.fill(new RoundRectangle2D.Float(x, y, w, h, arc, arc));
+		}
+		// Clipe de vídeo (1.6): triângulo de tocar nas imagens grandes e a duração no canto.
+		PhoneData.GalleryClip clip = os.data.clip(id);
+		if (clip != null) {
+			if (w > 80) {
+				ClipViewer.drawBigPlay(g, x + w / 2f, y + h / 2f);
+			}
+			GalleryApp.drawClipBadge(g, x, y + h - Math.min(w, h), Math.min(w, h), clip.durationMs());
 		}
 	}
 

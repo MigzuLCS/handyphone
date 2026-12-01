@@ -37,6 +37,11 @@ repositories {
 		forRepository { maven { url = "https://maven.maxhenkel.de/repository/public" } }
 		filter { includeGroup "de.maxhenkel.voicechat" }
 	}
+	// Clipes de vídeo (1.6): Concentus (Opus, BSD) para o som.
+	exclusiveContent {
+		forRepository { mavenCentral() }
+		filter { includeGroup "io.github.jaredmdobson" }
+	}
 }
 
 loom {
@@ -114,6 +119,10 @@ dependencies {
 		localRuntime "maven.modrinth:simple-voice-chat:${project.voicechat_version}"
 	}
 
+	// Som dos clipes de vídeo (1.6): Concentus (Opus, BSD), embutido no jar (jar-in-jar do Loom; quem grava e quem assiste precisa dele).
+	clientImplementation "io.github.jaredmdobson:concentus:${project.concentus_version}"
+	include "io.github.jaredmdobson:concentus:${project.concentus_version}"
+
 	// Só para testar compatibilidade com shaders: ./gradlew runClient -Pshaders (não entra no jar).
 	if (project.hasProperty("shaders")) {
 		localRuntime "maven.modrinth:sodium:mc26.3-0.9.2-fabric"
@@ -156,6 +165,18 @@ tasks.named("processGametestResources") {
 		}
 	}
 }
+// Enfeite de Natal (1.5): os testes de jogo rodam sem ele (capturas e comparações de pixel iguais em dezembro); -Pseason=christmas força.
+tasks.matching { it.name == "runClientGameTest" }.configureEach {
+	systemProperty "handyphone.season", project.findProperty("season") ?: "off"
+	// O assistente de boas-vindas ficaria na frente da tela inicial em todos os testes; -Pintro=on para vê-lo.
+	systemProperty "handyphone.intro", project.findProperty("intro") ?: "off"
+}
+// No jogo de verdade, só quando pedido: ./gradlew runClient -Pseason=christmas (ver o Natal fora de dezembro) ou -Pseason=off.
+if (project.hasProperty("season")) {
+	tasks.matching { it.name == "runClient" }.configureEach {
+		systemProperty "handyphone.season", project.property("season")
+	}
+}
 if (project.hasProperty("perf")) {
 	tasks.matching { it.name == "runClientGameTest" }.configureEach {
 		def perfDir = layout.buildDirectory.dir("perf").get().asFile
@@ -164,6 +185,53 @@ if (project.hasProperty("perf")) {
 		}
 		systemProperty "handyphone.perf.dir", perfDir.absolutePath
 		jvmArgs "-XX:StartFlightRecording=filename=${perfDir.absolutePath}/client.jfr,settings=profile,dumponexit=true"
+	}
+}
+
+// Custo de gravar um clipe (1.6 B): ./gradlew runClientGameTest -Pclipperf [-Pshaders] roda SÓ o PhoneClipPerfTest; resultado em build/perf/clip.txt.
+tasks.named("processGametestResources") {
+	inputs.property "clipperf", project.hasProperty("clipperf")
+	if (project.hasProperty("clipperf")) {
+		doLast {
+			def modJson = new File(destinationDir, "fabric.mod.json")
+			modJson.text = modJson.text.replaceAll(/(?s)"fabric-client-gametest": \[.*?\]/,
+				'"fabric-client-gametest": ["dev.migzu.handyphone.test.PhoneClipPerfTest"]')
+		}
+	}
+}
+// Custo de assistir um clipe (1.6 C, vídeo no vidro): ./gradlew runClientGameTest -Pclipplay [-Pshaders] roda SÓ o PhoneClipPlayTest;
+// resultado em build/perf/clipplay.txt.
+tasks.named("processGametestResources") {
+	inputs.property "clipplay", project.hasProperty("clipplay")
+	if (project.hasProperty("clipplay")) {
+		doLast {
+			def modJson = new File(destinationDir, "fabric.mod.json")
+			modJson.text = modJson.text.replaceAll(/(?s)"fabric-client-gametest": \[.*?\]/,
+				'"fabric-client-gametest": ["dev.migzu.handyphone.test.PhoneClipPlayTest"]')
+		}
+	}
+}
+if (project.hasProperty("clipplay")) {
+	tasks.matching { it.name == "runClientGameTest" }.configureEach {
+		def perfDir = layout.buildDirectory.dir("perf").get().asFile
+		doFirst {
+			perfDir.mkdirs()
+		}
+		systemProperty "handyphone.perf.dir", perfDir.absolutePath
+		systemProperty "handyphone.clipperf.shaders", project.hasProperty("shaders") ? "sim" : "não"
+	}
+}
+if (project.hasProperty("clipperf")) {
+	tasks.matching { it.name == "runClientGameTest" }.configureEach {
+		def perfDir = layout.buildDirectory.dir("perf").get().asFile
+		doFirst {
+			perfDir.mkdirs()
+		}
+		systemProperty "handyphone.perf.dir", perfDir.absolutePath
+		systemProperty "handyphone.clipperf.shaders", project.hasProperty("shaders") ? "sim" : "não"
+		if (project.hasProperty("clipdump")) {
+			systemProperty "handyphone.clipdump", "true"
+		}
 	}
 }
 
@@ -362,7 +430,7 @@ tasks.register("checkLang") {
 			literals.each { text ->
 				def m = literal.matcher('"' + text + '"')
 				// Literais "handyphone.*" que não são chaves de idioma: nomes de arquivo (.json) e as propriedades de sistema (fonte, modo de gravação).
-				if (m.matches() && !m.group(1).endsWith(".json") && m.group(1) != "handyphone.font" && m.group(1) != "handyphone.showcase") { used << m.group(1) }
+				if (m.matches() && !m.group(1).endsWith(".json") && m.group(1) != "handyphone.font" && m.group(1) != "handyphone.showcase" && m.group(1) != "handyphone.season" && m.group(1) != "handyphone.intro") { used << m.group(1) }
 				// 3) texto em português fixo no código
 				if (text ==~ /(?s).*[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ].*/ || text ==~ /(?s).*\b(Enviar|Salvar|Voltar|Cancelar|Apagar|Mensagens?|Contatos?|Galeria|Chamando|Ligar|Desligar)\b.*/) {
 					problems << "texto em português fixo em ${file.name}: \"${text}\""

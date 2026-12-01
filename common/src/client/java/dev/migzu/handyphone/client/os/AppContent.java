@@ -325,6 +325,27 @@ abstract class AppContent {
 	}
 
 	/** Bolinha colorida com a inicial, como foto de contato. A cor depende da chave. */
+	/**
+	 * A foto de perfil (1.5) redonda, se a chave tem uma e o jogador pode ver; senão, a inicial colorida. O tipo é sempre explícito
+	 * ({@code PhonePayloads.AVATAR_PHONE/FEED/GROUP}): número, id do feed e id do grupo nunca se misturam.
+	 */
+	protected static void avatar(Graphics2D g, PhoneOS os, int kind, String key, String keyForColor, String label, float cx, float cy, float r) {
+		java.awt.image.BufferedImage img = os == null ? null : os.avatarImage(kind, key);
+		if (img == null) {
+			avatar(g, keyForColor, label, cx, cy, r);
+			return;
+		}
+		java.awt.Shape clip = g.getClip();
+		g.clip(new java.awt.geom.Ellipse2D.Float(cx - r, cy - r, r * 2, r * 2));
+		Object interp = g.getRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+		g.drawImage(img, Math.round(cx - r), Math.round(cy - r), Math.round(r * 2), Math.round(r * 2), null);
+		if (interp != null) {
+			g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, interp);
+		}
+		g.setClip(clip);
+	}
+
 	protected static void avatar(Graphics2D g, String keyForColor, String label, float cx, float cy, float r) {
 		float hue = (keyForColor.hashCode() & 0xFFFF) / 65535f;
 		g.setColor(Color.getHSBColor(hue, 0.48f, 0.78f));

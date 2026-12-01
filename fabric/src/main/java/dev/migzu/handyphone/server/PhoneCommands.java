@@ -26,6 +26,7 @@ import net.minecraft.server.players.NameAndId;
  *       arquivar tudo em {@code <mundo>/handyphone/moderacao/};</li>
  *   <li>{@code /handyphone info <player>}: um resumo do que a conta tem;</li>
  *   <li>{@code /handyphone post remove <id>}: tira uma publicação do scroll.in (arquiva a prova antes);</li>
+ *   <li>{@code /handyphone clip remove <id>}: tira um clipe de vídeo de todo lugar (1.6; arquiva a prova antes);</li>
  *   <li>{@code /handyphone reports} e {@code reports dismiss <id>}: a fila de denúncias do scroll.in.</li>
  * </ul>
  *
@@ -67,6 +68,17 @@ public final class PhoneCommands {
 					.then(Commands.literal("remove")
 						.then(Commands.argument("id", LongArgumentType.longArg(1))
 							.executes(ctx -> show(ctx, PhoneService.adminPostRemove(LongArgumentType.getLong(ctx, "id")))))))
+				.then(Commands.literal("clip")
+					.then(Commands.literal("remove")
+						.then(Commands.argument("id", LongArgumentType.longArg(1))
+							.executes(ctx -> show(ctx, new Msg("handyphone.command.clip.subject"), PhoneService.adminClipRemove(LongArgumentType.getLong(ctx, "id")))))))
+				.then(Commands.literal("avatar")
+					.then(Commands.literal("remove")
+						.then(Commands.argument("player", GameProfileArgument.gameProfile())
+							.executes(ctx -> run(ctx, PhoneService::adminAvatarRemove))))
+					.then(Commands.literal("remove-group")
+						.then(Commands.argument("id", LongArgumentType.longArg(1))
+							.executes(ctx -> show(ctx, PhoneService.adminGroupAvatarRemove(LongArgumentType.getLong(ctx, "id")))))))
 				.then(Commands.literal("reports")
 					.executes(ctx -> show(ctx, PhoneService.adminReports()))
 					.then(Commands.literal("dismiss")
@@ -77,13 +89,18 @@ public final class PhoneCommands {
 
 	/** Resultado de um comando do scroll.in (sem jogador): a linha principal e, na fila de denúncias, uma linha por publicação. */
 	private static int show(CommandContext<CommandSourceStack> ctx, PhoneService.AdminResult result) {
-		Component text = FabricText.component(new Msg("handyphone.command.result", HandyPhone.DISPLAY_NAME, "scroll.in", result.msg()));
+		return show(ctx, "scroll.in", result);
+	}
+
+	/** Igual, com o assunto entre colchetes ("scroll.in", ou "Clipes" no {@code clip remove} da 1.6). */
+	private static int show(CommandContext<CommandSourceStack> ctx, Object subject, PhoneService.AdminResult result) {
+		Component text = FabricText.component(new Msg("handyphone.command.result", HandyPhone.DISPLAY_NAME, subject, result.msg()));
 		if (!result.ok()) {
 			ctx.getSource().sendFailure(text);
 			return 0;
 		}
 		// Só remover deixa rastro para os outros administradores; listar não.
-		boolean broadcast = result.lines().isEmpty() && result.msg().key().equals("handyphone.command.post.removed");
+		boolean broadcast = result.lines().isEmpty() && (result.msg().key().equals("handyphone.command.post.removed") || result.msg().key().equals("handyphone.command.clip.removed"));
 		ctx.getSource().sendSuccess(() -> text, broadcast);
 		for (Msg line : result.lines()) {
 			ctx.getSource().sendSuccess(() -> FabricText.component(line), false);

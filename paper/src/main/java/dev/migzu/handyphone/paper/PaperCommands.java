@@ -65,12 +65,24 @@ final class PaperCommands {
 					.then(Commands.literal("remove")
 						.then(Commands.argument("id", LongArgumentType.longArg(1))
 							.executes(ctx -> show(ctx, PhoneService.adminPostRemove(LongArgumentType.getLong(ctx, "id")))))))
+				.then(Commands.literal("clip")
+					.then(Commands.literal("remove")
+						.then(Commands.argument("id", LongArgumentType.longArg(1))
+							.executes(ctx -> show(ctx, new Msg("handyphone.command.clip.subject"), PhoneService.adminClipRemove(LongArgumentType.getLong(ctx, "id")))))))
+				.then(Commands.literal("avatar")
+					.then(Commands.literal("remove")
+						.then(Commands.argument("player", StringArgumentType.word())
+							.suggests((ctx, builder) -> suggestPlayers(builder))
+							.executes(ctx -> run(ctx, PhoneService::adminAvatarRemove))))
+					.then(Commands.literal("remove-group")
+						.then(Commands.argument("id", LongArgumentType.longArg(1))
+							.executes(ctx -> show(ctx, PhoneService.adminGroupAvatarRemove(LongArgumentType.getLong(ctx, "id")))))))
 				.then(Commands.literal("reports")
 					.executes(ctx -> show(ctx, PhoneService.adminReports()))
 					.then(Commands.literal("dismiss")
 						.then(Commands.argument("id", LongArgumentType.longArg(1))
 							.executes(ctx -> show(ctx, PhoneService.adminReportsDismiss(LongArgumentType.getLong(ctx, "id")))))));
-			commands.register(root.build(), "HandyPhone moderation: mute, unmute, wipe and info on a player's phone; scroll.in post removal and reports");
+			commands.register(root.build(), "HandyPhone moderation: mute, unmute, wipe and info on a player's phone; scroll.in post removal and reports; video clip removal");
 		});
 	}
 
@@ -94,8 +106,13 @@ final class PaperCommands {
 
 	/** Resultado de um comando do scroll.in (sem jogador): a linha principal e, na fila de denúncias, uma linha por publicação. */
 	private static int show(CommandContext<CommandSourceStack> ctx, PhoneService.AdminResult result) {
+		return show(ctx, "scroll.in", result);
+	}
+
+	/** Igual, com o assunto entre colchetes ("scroll.in", ou "Clipes" no {@code clip remove} da 1.6). */
+	private static int show(CommandContext<CommandSourceStack> ctx, Object subject, PhoneService.AdminResult result) {
 		CommandSender sender = ctx.getSource().getSender();
-		Component text = PaperText.component(new Msg("handyphone.command.result", HandyPhoneCore.DISPLAY_NAME, "scroll.in", result.msg()));
+		Component text = PaperText.component(new Msg("handyphone.command.result", HandyPhoneCore.DISPLAY_NAME, subject, result.msg()));
 		if (!result.ok()) {
 			sender.sendMessage(text.color(NamedTextColor.RED));
 			return 0;
@@ -104,7 +121,7 @@ final class PaperCommands {
 		for (Msg line : result.lines()) {
 			sender.sendMessage(PaperText.component(line).color(NamedTextColor.GRAY));
 		}
-		if (result.msg().key().equals("handyphone.command.post.removed")) {
+		if ((result.msg().key().equals("handyphone.command.post.removed") || result.msg().key().equals("handyphone.command.clip.removed"))) {
 			Component echo = Component.text("[").append(sender.name()).append(Component.text(": ")).append(text).append(Component.text("]"))
 				.color(NamedTextColor.GRAY).decorate(TextDecoration.ITALIC);
 			for (Player admin : Bukkit.getOnlinePlayers()) {

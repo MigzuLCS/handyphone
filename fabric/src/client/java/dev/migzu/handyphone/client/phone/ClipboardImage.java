@@ -17,7 +17,8 @@ import org.lwjgl.system.MemoryUtil;
 final class ClipboardImage {
 	/** Maior imagem aceita da área de transferência, igual ao limite de arquivo importado. */
 	private static final int MAX_BYTES = 32 * 1024 * 1024;
-	private static final String[] PREFERRED = {"image/png", "image/jpeg", "image/bmp", "image/gif"};
+	/** GIF primeiro: um programa que oferece o GIF e um PNG do primeiro quadro perderia a animação (1.6, GIF vira clipe). */
+	private static final String[] PREFERRED = {"image/gif", "image/png", "image/jpeg", "image/bmp"};
 
 	private ClipboardImage() {
 	}
