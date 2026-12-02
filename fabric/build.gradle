@@ -343,7 +343,7 @@ tasks.register("checkLang") {
 	description = "Confere en_us x pt_br, as chaves usadas no código e a ausência de texto fixo em português."
 	def langDir = new File(commonDir, "src/main/resources/assets/handyphone/lang")
 	def soundsFile = new File(commonDir, "src/client/resources/assets/handyphone/sounds.json")
-	def codeFiles = files(fileTree("src") { include "main/**/*.java", "client/**/*.java" }, fileTree(new File(commonDir, "src")) { include "main/**/*.java", "client/**/*.java" })
+	def codeFiles = files(fileTree("src") { include "main/**/*.java", "client/**/*.java" }, fileTree(new File(commonDir, "src")) { include "main/**/*.java", "client/**/*.java" }, fileTree(rootProject.file("neoforge/src")) { include "main/**/*.java" }, fileTree(rootProject.file("mc1.21.1/src")) { include "client/**/*.java" })
 	inputs.dir(langDir)
 	inputs.file(soundsFile)
 	inputs.files(codeFiles)

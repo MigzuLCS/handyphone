@@ -1,0 +1,33 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "All Rights Reserved"
+issueTrackerURL = "https://github.com/MigzuLCS/handyphone/issues"
+
+[[mods]]
+modId = "handyphone"
+version = "${version}"
+displayName = "Migzu's HandyPhone"
+displayURL = "https://modrinth.com/mod/handyphone"
+logoFile = "assets/handyphone/icon.png"
+authors = "Migzu"
+description = '''A real phone in Minecraft: messages, photos, location, calls and more.'''
+
+[[dependencies.handyphone]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.handyphone]]
+modId = "minecraft"
+type = "required"
+versionRange = "[${minecraft_version},1.21.2)"
+ordering = "NONE"
+side = "BOTH"
+
+[[mixins]]
+config = "handyphone.neoforge.mixins.json"
+
+[[mixins]]
+config = "handyphone.mc.mixins.json"

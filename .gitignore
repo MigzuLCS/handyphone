@@ -43,3 +43,6 @@ run-client2/
 
 # servidor Paper de teste
 run-paper/
+run-neoforge/
+run-neoforge-server/
+run-neoforge-client2/

@@ -1,5 +1,6 @@
 package dev.migzu.handyphone.server;
 
+import de.maxhenkel.voicechat.api.ForgeVoicechatPlugin;
 import de.maxhenkel.voicechat.api.Group;
 import de.maxhenkel.voicechat.api.VoicechatApi;
 import de.maxhenkel.voicechat.api.VoicechatConnection;
@@ -30,6 +31,8 @@ import java.util.UUID;
  * de qualquer distância e dimensão: é assim que a ligação atravessa dimensões). O evento <b>não é cancelado</b>: a voz de
  * proximidade continua como sempre, e {@link VoiceRouting} evita o eco entre quem já se ouve pela proximidade.
  */
+// No NeoForge o SVC acha o plugin por esta anotação (no Fabric, pelo entrypoint "voicechat"; a anotação não faz nada lá).
+@ForgeVoicechatPlugin
 public final class VoiceLink implements VoicechatPlugin {
 	/** Categoria de volume própria: o jogador tem uma barra "Ligações" no SVC. */
 	static final String CATEGORY = "handyphone_calls";
