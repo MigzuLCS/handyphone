@@ -1,0 +1,24 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "dev.migzu.handyphone.client.mixin",
+	"compatibilityLevel": "JAVA_17",
+	"refmap": "handyphone.refmap.json",
+	"client": [
+		"CameraSelfieMixin",
+		"ClipChannelMixin",
+		"ClipSoundEngineMixin",
+		"FieldOfViewMixin",
+		"FirstPersonHandsMixin",
+		"GameRendererMixin",
+		"GuiMixin",
+		"HumanoidModelMixin",
+		"ItemInHandLayerMixin",
+		"MinecraftMixin",
+		"MouseHandlerMixin",
+		"NativeImageAccessor"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

@@ -149,12 +149,12 @@ final class CameraApp extends AppContent {
 		float tx = x + MARGIN + 6, ts = 30, ty = shutterY - ts / 2f;
 		double sinceShot = os.time - os.flashAt;
 		BufferedImage pending = os.shotFrame != null && sinceShot < PENDING_THUMB_SECONDS
-			&& (data.gallery.isEmpty() ? -1 : data.gallery.getFirst().id()) == os.shotGalleryTop ? os.shotFrame : null;
+			&& (data.gallery.isEmpty() ? -1 : data.gallery.get(0).id()) == os.shotGalleryTop ? os.shotFrame : null;
 		// O último item da galeria, foto ou clipe (1.6: depois de gravar um clipe, é ele que aparece aqui).
 		long lastId = -1, lastTime = Long.MIN_VALUE;
 		if (!data.gallery.isEmpty()) {
-			lastId = data.gallery.getFirst().id();
-			lastTime = data.gallery.getFirst().time();
+			lastId = data.gallery.get(0).id();
+			lastTime = data.gallery.get(0).time();
 		}
 		for (PhoneData.GalleryClip c : data.clips) {
 			if (c.time() > lastTime) {

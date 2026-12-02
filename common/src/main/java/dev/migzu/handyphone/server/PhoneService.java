@@ -881,9 +881,9 @@ public final class PhoneService {
 		if (account == null) {
 			return;
 		}
-		account.calls.addFirst(record);
+		account.calls.add(0, record);
 		while (account.calls.size() > PhonePayloads.MAX_CALL_LOG) {
-			account.calls.removeLast();
+			account.calls.remove(account.calls.size() - 1);
 		}
 		accountsDirty = true;
 		PhonePlayer online = server.player(who);
@@ -1659,7 +1659,7 @@ public final class PhoneService {
 		avatars.membershipChanged(who, conversation);
 		if (wasOwner && !conversation.members.isEmpty()) {
 			// O dono saiu: quem está no grupo há mais tempo vira o dono (a lista de membros está na ordem de entrada).
-			conversation.owner = conversation.members.getFirst();
+			conversation.owner = conversation.members.get(0);
 		}
 		if (!conversation.left.contains(who)) {
 			conversation.left.add(who);
@@ -1803,7 +1803,7 @@ public final class PhoneService {
 		if (c.creator != null && c.members.contains(c.creator)) {
 			return c.creator;
 		}
-		return c.members.getFirst();
+		return c.members.get(0);
 	}
 
 	/** Tira os convites vencidos (de verdade e de mentira) e avisa quem os tinha. */
@@ -2271,7 +2271,7 @@ public final class PhoneService {
 	private void sendHistory(PhonePlayer player, Conversation conversation, boolean focus, int have) {
 		UUID who = player.getUUID();
 		List<StoredMessage> stored = conversation.messages;
-		int oldest = stored.isEmpty() ? conversation.lastSeq + 1 : stored.getFirst().seq;
+		int oldest = stored.isEmpty() ? conversation.lastSeq + 1 : stored.get(0).seq;
 		// Um valor que o servidor não reconhece (0, maior que a conversa, mais velho que o que ele guarda) vira o histórico completo.
 		boolean incremental = have > 0 && have <= conversation.lastSeq && have >= oldest - 1;
 		List<MessageEntry> history = new ArrayList<>();

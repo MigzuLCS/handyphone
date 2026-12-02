@@ -197,7 +197,7 @@ public final class PhoneCameraSource implements PhoneCamera {
 	}
 
 	/** Se há um pacote de shaders do Iris ligado. Lido por reflexão, já que o Iris é opcional. */
-	private static boolean shaderPackInUse() {
+	static boolean shaderPackInUse() {
 		if (!irisChecked) {
 			irisChecked = true;
 			try {

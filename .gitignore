@@ -46,3 +46,6 @@ run-paper/
 run-neoforge/
 run-neoforge-server/
 run-neoforge-client2/
+run-forge/
+run-forge-server/
+run-forge-client2/

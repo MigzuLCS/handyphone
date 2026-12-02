@@ -1311,7 +1311,7 @@ public final class PhoneOS {
 		// Um servidor hostil não pode fazer a lista crescer sem teto com conversas "novas" (o Sync honesto traz no máximo 400).
 		while (data.conversations.size() > PhoneData.MAX_CONVERSATIONS) {
 			data.conversations.sort(java.util.Comparator.comparingLong((PhoneData.Conversation c) -> c.lastTime).reversed());
-			data.conversations.removeLast();
+			data.conversations.remove(data.conversations.size() - 1);
 		}
 		data.conversations.sort(java.util.Comparator.comparingLong((PhoneData.Conversation c) -> c.lastTime).reversed()
 			.thenComparing(java.util.Comparator.comparingLong((PhoneData.Conversation c) -> c.id).reversed()));
@@ -1331,7 +1331,7 @@ public final class PhoneOS {
 
 	/** O id da primeira conversa da lista, ou -1 (para os testes). */
 	public long firstConversationId() {
-		return data.conversations.isEmpty() ? -1 : data.conversations.getFirst().id;
+		return data.conversations.isEmpty() ? -1 : data.conversations.get(0).id;
 	}
 
 	/** Quantas mensagens o celular guarda de uma conversa (para os testes). */
@@ -1379,7 +1379,7 @@ public final class PhoneOS {
 		}
 		PhoneData.Message newest = null;
 		for (PhoneData.Message m : incoming) {
-			if (c.messages.isEmpty() || m.seq() > c.messages.getLast().seq()) {
+			if (c.messages.isEmpty() || m.seq() > c.messages.get(c.messages.size() - 1).seq()) {
 				c.messages.add(m);
 				newest = m;
 			}
@@ -1752,10 +1752,10 @@ public final class PhoneOS {
 	/** Última localização anexada a uma mensagem de uma conversa, como {x, z, carimbada(1/0)}, ou null (para os testes). */
 	public int[] lastMessageLocation(long conversation) {
 		PhoneData.Conversation c = data.conversation(conversation);
-		if (c == null || c.messages.isEmpty() || c.messages.getLast().loc() == null) {
+		if (c == null || c.messages.isEmpty() || c.messages.get(c.messages.size() - 1).loc() == null) {
 			return null;
 		}
-		PhoneData.Loc loc = c.messages.getLast().loc();
+		PhoneData.Loc loc = c.messages.get(c.messages.size() - 1).loc();
 		return new int[] {loc.x(), loc.z(), loc.stamped() ? 1 : 0};
 	}
 
@@ -1786,10 +1786,10 @@ public final class PhoneOS {
 	/** Rótulo da última localização anexada a uma mensagem da conversa, ou null (para os testes). */
 	public String lastMessageLocationLabel(long conversation) {
 		PhoneData.Conversation c = data.conversation(conversation);
-		if (c == null || c.messages.isEmpty() || c.messages.getLast().loc() == null) {
+		if (c == null || c.messages.isEmpty() || c.messages.get(c.messages.size() - 1).loc() == null) {
 			return null;
 		}
-		return c.messages.getLast().loc().label();
+		return c.messages.get(c.messages.size() - 1).loc().label();
 	}
 
 	/** Quantos locais salvos o celular mostra (para os testes). */
@@ -2276,7 +2276,7 @@ public final class PhoneOS {
 		}
 		flashAt = time;
 		shotFrame = camera.preview();
-		shotGalleryTop = data.gallery.isEmpty() ? -1 : data.gallery.getFirst().id();
+		shotGalleryTop = data.gallery.isEmpty() ? -1 : data.gallery.get(0).id();
 		dirty = true;
 		photoJobs++;
 		playSound(PhoneSound.CAMERA_SHUTTER);

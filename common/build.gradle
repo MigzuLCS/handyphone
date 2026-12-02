@@ -30,13 +30,14 @@ sourceSets {
 }
 
 dependencies {
-	// O Gson compila contra a versão MAIS VELHA entre as plataformas (2.10.1, a do Minecraft 1.21.1 do NeoForge): API mais nova
+	// O Gson compila contra a versão MAIS VELHA entre as plataformas (2.10, a do Minecraft 1.20.1 do Forge): API mais nova
 	// do Gson no common não compila. O slf4j é o do 26.3 (o 1.21.1 traz o 2.0.9; usamos só Logger/LoggerFactory).
 	compileOnly "com.google.code.gson:gson:${project.gson_common_version}"
 	compileOnly "org.slf4j:slf4j-api:${project.slf4j_version}"
 	// APIs opcionais: só VoiceLink e SquaremapLink as tocam, e só depois de conferir que o mod está instalado.
 	compileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
-	compileOnly "xyz.jpenilla:squaremap-api:${project.squaremap_api_version}"
+	// Sem as dependências dele (o Adventure 5 pede Java 21): o SquaremapLink só usa SquaremapProvider e WorldIdentifier.
+	compileOnly("xyz.jpenilla:squaremap-api:${project.squaremap_api_version}") { transitive = false }
 
 	testImplementation "com.google.code.gson:gson:${project.gson_common_version}"
 	testImplementation "org.slf4j:slf4j-api:${project.slf4j_version}"
@@ -45,16 +46,17 @@ dependencies {
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
-// Java 21 (desde 2026-12-01): o NeoForge 1.21.1 roda em Java 21. O fabric/ e o paper/ compilam estas mesmas fontes em 25;
-// aqui, em 21, o build falha se entrar algo do Java 22+ no common.
+// Java 17 (desde 2026-12-02): o Forge 1.20.1 roda em Java 17 (era 21 desde 2026-12-01, pelo NeoForge 1.21.1). O fabric/ e o paper/
+// compilam estas mesmas fontes em 25 e o neoforge/ em 21; aqui, em 17, o build falha se entrar algo do Java 18+ no common
+// (getFirst/getLast/removeLast/addFirst de List, Locale.of...). Os testes (JUnit, só aqui) seguem em 21.
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = 21
+	it.options.release = it.name == "compileTestJava" ? 21 : 17
 	it.options.encoding = "UTF-8"
 }
 
 java {
-	sourceCompatibility = JavaVersion.VERSION_21
-	targetCompatibility = JavaVersion.VERSION_21
+	sourceCompatibility = JavaVersion.VERSION_17
+	targetCompatibility = JavaVersion.VERSION_17
 }
 
 test {

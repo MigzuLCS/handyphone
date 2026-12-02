@@ -144,6 +144,7 @@ public final class PhoneDisplay {
 			prepareVirtual();
 			return;
 		}
+		syncVideoOnGlass();
 		if (worker == null || !worker.isAlive()) {
 			worker = new Thread(this::drawLoop, "HandyPhone-Display");
 			worker.setDaemon(true);
@@ -170,6 +171,25 @@ public final class PhoneDisplay {
 			}
 		}
 		uploadVideo();
+	}
+
+	/** Último valor passado ao {@code PhoneOS.setVideoOnGlass}; null = ainda nenhum. */
+	private Boolean videoOnGlass;
+
+	/**
+	 * Vídeo no vidro (textura própria atrás de um furo da tela) só sem pacote de shaders. Com o Iris/Oculus a mão é desenhada com a
+	 * profundidade achatada (1/8) e o furo transparente da tela passa pelo programa do pacote, que não o descarta: o vídeo, logo atrás,
+	 * brigava com a tela (pontos escuros, metade do quadro desbotada na diagonal). Com shader o quadro vai dentro da imagem da tela, como a foto
+	 * (mais redesenhos, só enquanto um clipe toca). Conferido a cada quadro: a tecla do shader troca na hora.
+	 */
+	private void syncVideoOnGlass() {
+		boolean glass = !PhoneCameraSource.shaderPackInUse();
+		if (videoOnGlass == null || videoOnGlass != glass) {
+			videoOnGlass = glass;
+			synchronized (os) {
+				os.setVideoOnGlass(glass);
+			}
+		}
 	}
 
 	/** O quadro novo do clipe, se a thread de desenho deixou um (thread de render). */
@@ -246,10 +266,6 @@ public final class PhoneDisplay {
 		body = new LinearTexture(WIDTH, HEIGHT);
 		Minecraft.getInstance().getTextureManager().register(SCREEN_TEXTURE, screen);
 		Minecraft.getInstance().getTextureManager().register(BODY_TEXTURE, body);
-		// Vídeo no vidro só com a thread de desenho (na gravação das cenas o quadro vai na imagem, no tempo virtual).
-		synchronized (os) {
-			os.setVideoOnGlass(!PhoneClock.VIRTUAL);
-		}
 		back = new LinearTexture(WIDTH, HEIGHT);
 		Minecraft.getInstance().getTextureManager().register(BACK_TEXTURE, back);
 		for (boolean closed : new boolean[] {false, true}) {

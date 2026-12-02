@@ -1,0 +1,166 @@
+plugins {
+	id 'java-library'
+	id 'net.neoforged.moddev.legacyforge' version "${moddev_version}"
+}
+
+// O port Forge para o Minecraft 1.20.1 (ModDevGradle em modo legacyforge, a mesma versão do ModDevGradle do neoforge/). Como o neoforge/,
+// leva as fontes e os recursos do common/ no próprio jar, e só a cola com o jogo fica aqui. Roda em Java 17 (o Gradle acha o JDK 17
+// portátil em ~/.jdks sozinho). Pastas de jogo: run-forge/ (cliente) e run-forge-server/ (servidor), na raiz.
+// Jar: build/forge/libs/handyphone-forge-<versão>+1.20.1.jar (o reobfJar, com os nomes SRG que o Forge usa em produção).
+// O cliente do celular (só Minecraft 1.20.1) vem do mc1.20.1/, compilado aqui dentro. Plano: docs/planos/forge-1.20.1.md.
+layout.buildDirectory = rootProject.layout.projectDirectory.dir("build/forge")
+
+def commonDir = rootProject.file("common")
+
+base {
+	archivesName = "handyphone-forge"
+}
+version = "${project.version}+${project.forge_minecraft_version}"
+
+java {
+	toolchain.languageVersion = JavaLanguageVersion.of(17)
+}
+
+sourceSets {
+	main {
+		java.srcDir(new File(commonDir, "src/main/java"))
+		java.srcDir(new File(commonDir, "src/client/java"))
+		java.srcDir(rootProject.file("mc1.20.1/src/client/java"))
+		resources.srcDir(new File(commonDir, "src/main/resources"))
+		resources.srcDir(new File(commonDir, "src/client/resources"))
+		resources.srcDir(rootProject.file("mc1.20.1/src/client/resources"))
+	}
+}
+
+repositories {
+	exclusiveContent {
+		forRepository { maven { url = "https://api.modrinth.com/maven" } }
+		filter { includeGroup "maven.modrinth" }
+	}
+	exclusiveContent {
+		forRepository { maven { url = "https://maven.maxhenkel.de/repository/public" } }
+		filter { includeGroup "de.maxhenkel.voicechat" }
+	}
+	exclusiveContent {
+		forRepository { mavenCentral() }
+		filter {
+			includeGroup "xyz.jpenilla"
+			// MixinExtras (@WrapOperation, @Local): o NeoForge o traz, o Forge 1.20.1 não; vai embutido no jar.
+			includeGroup "io.github.llamalad7"
+			// Clipes de vídeo (1.6): Concentus (Opus, BSD) para o som.
+			includeGroup "io.github.jaredmdobson"
+		}
+	}
+}
+
+// -Pjoin: os clientes entram direto no servidor de teste Forge (127.0.0.1:25568, porta do run-forge-server/server.properties).
+def joinArgs = providers.gradleProperty("join").isPresent() ? ["--quickPlayMultiplayer", "127.0.0.1:25568"] : []
+
+legacyForge {
+	version = project.forge_version
+
+	runs {
+		client {
+			client()
+			gameDirectory = rootProject.file("run-forge")
+			programArguments.addAll(joinArgs)
+			// -Pshots[=hand|cam]: roteiro de capturas (DevShots, só no ambiente de desenvolvimento), sem o assistente de boas-vindas. hand (ou -Pshots
+			// sozinho) = frente 2: o celular na mão, apps, temas, F5. cam = só a câmera num mundo local "New World". dev = o roteiro do NeoForge
+			// (câmera, clipe, mapa, ligação para -Pcall=<número>).
+			if (providers.gradleProperty("shots").isPresent()) {
+				def asked = providers.gradleProperty("shots").get()
+				def shotsRole = asked in ["cam", "dev"] ? asked : "hand"
+				if (shotsRole == "cam") {
+					programArguments.addAll(["--quickPlaySingleplayer", "New World"])
+				}
+				systemProperty "hpdev.shots", shotsRole
+				systemProperty "hpdev.call", providers.gradleProperty("call").getOrElse("")
+				systemProperty "handyphone.intro", "off"
+			}
+		}
+		// Segundo cliente ("Bia"), para ter com quem trocar mensagens: ./gradlew :forge:runClient2
+		client2 {
+			client()
+			gameDirectory = rootProject.file("run-forge-client2")
+			programArguments.addAll("--username", "Bia")
+			programArguments.addAll(joinArgs)
+			// -Pshots: roteiro "bia" (segura o celular, depois atende a ligação que chegar).
+			if (providers.gradleProperty("shots").isPresent()) {
+				systemProperty "hpdev.shots", "bia"
+				systemProperty "handyphone.intro", "off"
+			}
+		}
+		server {
+			server()
+			gameDirectory = rootProject.file("run-forge-server")
+			programArgument "--nogui"
+		}
+	}
+
+	mods {
+		"handyphone" {
+			sourceSet(sourceSets.main)
+		}
+	}
+}
+
+// Em produção o Forge 1.20.1 usa nomes SRG: o processador do Mixin gera o refmap (dev -> SRG), e o MDG põe a config no manifesto do jar
+// (MixinConfigs) e nos runs.
+mixin {
+	// Um refmap para os dois configs (o da cola do Forge e o do mc1.20.1/): o processador escreve um por source set.
+	add(sourceSets.main, "handyphone.refmap.json")
+	config("handyphone.forge.mixins.json")
+	config("handyphone.mc.mixins.json")
+}
+
+dependencies {
+	annotationProcessor "org.spongepowered:mixin:${project.forge_mixin_version}:processor"
+	compileOnly "io.github.llamalad7:mixinextras-common:${project.mixinextras_version}"
+	annotationProcessor "io.github.llamalad7:mixinextras-common:${project.mixinextras_version}"
+	jarJar(implementation("io.github.llamalad7:mixinextras-forge:${project.mixinextras_version}"))
+	// APIs opcionais que o common toca (VoiceLink, SquaremapLink); o mod em si não vai no jar. O squaremap sem as dependências dele
+	// (o Adventure 5 pede Java 21).
+	compileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+	compileOnly("xyz.jpenilla:squaremap-api:${project.squaremap_api_version}") { transitive = false }
+	// Som dos clipes de vídeo (1.6): Concentus (Opus, BSD), embutido no jar (jar-in-jar), como no NeoForge.
+	jarJar(implementation("io.github.jaredmdobson:concentus:${project.concentus_version}"))
+	additionalRuntimeClasspath "io.github.jaredmdobson:concentus:${project.concentus_version}"
+	// Só no ambiente de teste (não vão no jar): -Pvoice = Simple Voice Chat, -Pmap = squaremap, nas versões Forge 1.20.1. São jars com nomes SRG:
+	// o modRuntimeOnly os remapeia para os nomes do desenvolvimento.
+	// Sem as dependências que o Modrinth lista: os jars já as embutem (com elas, o checkerframework entrava duas vezes e o jogo não subia).
+	if (project.hasProperty("voice")) {
+		modRuntimeOnly("maven.modrinth:simple-voice-chat:${project.forge_voicechat_version}") { transitive = false }
+	}
+	if (project.hasProperty("map")) {
+		modRuntimeOnly("maven.modrinth:squaremap:${project.forge_squaremap_version}") { transitive = false }
+	}
+	// -Pshaders: Oculus + Embeddium do Forge 1.20.1 (o pacote de shader fica em run-forge/shaderpacks, ligado no run-forge/config/oculus.properties).
+	if (project.hasProperty("shaders")) {
+		modRuntimeOnly("maven.modrinth:oculus:${project.forge_oculus_version}") { transitive = false }
+		modRuntimeOnly("maven.modrinth:embeddium:${project.forge_embeddium_version}") { transitive = false }
+	}
+}
+
+// O Guava do ambiente de desenvolvimento traz o checker-qual (o 1.20.1 de produção não tem): com o squaremap (-Pmap), as bibliotecas que ele
+// embute o liam duas vezes e o jogo não subia ("reads more than one module named org.checkerframework.checker.qual"). Só anotações: fora da execução.
+configurations.matching { it.name == "runtimeClasspath" || it.name.endsWith("LegacyClasspath") }.configureEach {
+	exclude group: "org.checkerframework", module: "checker-qual"
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 17
+	it.options.encoding = "UTF-8"
+}
+
+processResources {
+	def props = [version: project.version, minecraft_version: project.forge_minecraft_version]
+	inputs.properties props
+	filesMatching("META-INF/mods.toml") {
+		expand props
+	}
+}
+
+// O bloco mixin acima só leva a config aos runs de desenvolvimento: no jar o Forge 1.20.1 a acha pelo manifesto.
+tasks.named("jar") {
+	manifest.attributes("MixinConfigs": "handyphone.forge.mixins.json,handyphone.mc.mixins.json")
+}

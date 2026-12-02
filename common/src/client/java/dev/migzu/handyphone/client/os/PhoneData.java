@@ -169,7 +169,7 @@ public final class PhoneData {
 
 		/** Os números das outras pessoas da ligação. */
 		public String firstNumber() {
-			return parts.isEmpty() ? "" : parts.getFirst().number();
+			return parts.isEmpty() ? "" : parts.get(0).number();
 		}
 	}
 
@@ -519,7 +519,7 @@ public final class PhoneData {
 			return true;
 		}
 		if (!c.messages.isEmpty()) {
-			Message m = c.messages.getLast();
+			Message m = c.messages.get(c.messages.size() - 1);
 			return m.seq() == c.lastSeq && clip(m.photo()) != null;
 		}
 		return false;
@@ -540,7 +540,7 @@ public final class PhoneData {
 
 	/** O último número da mensagem mais recente que o celular tem de uma conversa (0 = nenhuma). */
 	public int haveSeq(Conversation c) {
-		return !c.historyLoaded || c.messages.isEmpty() ? 0 : c.messages.getLast().seq();
+		return !c.historyLoaded || c.messages.isEmpty() ? 0 : c.messages.get(c.messages.size() - 1).seq();
 	}
 
 	/** O número está bloqueado? */

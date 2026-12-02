@@ -136,7 +136,7 @@ public final class Lang {
 
 	private static Locale localeOf(String code) {
 		String[] parts = code.split("_", 2);
-		return parts.length == 2 ? Locale.of(parts[0], parts[1].toUpperCase(Locale.ROOT)) : Locale.of(parts[0]);
+		return parts.length == 2 ? new Locale(parts[0], parts[1].toUpperCase(Locale.ROOT)) : new Locale(parts[0]);
 	}
 
 	/**

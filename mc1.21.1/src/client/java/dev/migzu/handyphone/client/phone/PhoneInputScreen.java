@@ -129,7 +129,7 @@ public class PhoneInputScreen extends Screen {
 			}
 			return true;
 		}
-		// Ctrl+V: com um campo de texto em uso e texto copiado, cola o texto no campo. (Imagem copiada no computador: frente 3 do port.)
+		// Ctrl+V: com um campo de texto em uso e texto copiado, cola o texto no campo. (Imagem copiada não: o jogo liga o java.awt.headless e o GLFW só cola texto; arrastar o arquivo continua.)
 		if (Screen.isPaste(keyCode)) {
 			if (!pasteText()) {
 				synchronized (ctrl.os) {
