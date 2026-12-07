@@ -1,0 +1,143 @@
+plugins {
+	id 'java-library'
+	id 'net.neoforged.moddev' version "${moddev_version}"
+}
+
+// O port NeoForge para o Minecraft 1.21.1 (ModDevGradle). Como o fabric/, leva as fontes e os recursos do common/ no próprio jar
+// (main <- common/src/main, client <- common/src/client), e só a cola com o jogo fica aqui. Roda em Java 21 (o Gradle acha o
+// JDK 21 portátil em ~/.jdks sozinho). Pastas de jogo: run/1.21.1-neoforge/ (cliente) e run/1.21.1-neoforge-server/ (servidor), na raiz.
+// Jar: build/libs/handyphone-<versão>-neoforge-1.21.1.jar.
+// Frente 0 (terreno): só um mod vazio que carrega. Plano: docs/planos/neoforge-1.21.1.md.
+layout.buildDirectory = rootProject.layout.projectDirectory.dir("build/neoforge")
+
+def commonDir = rootProject.file("common")
+
+base {
+	archivesName = "handyphone-neoforge"
+}
+version = "${project.version}+${project.neo_minecraft_version}"
+
+java {
+	toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+sourceSets {
+	main {
+		java.srcDir(new File(commonDir, "src/main/java"))
+		java.srcDir(new File(commonDir, "src/client/java"))
+		java.srcDir(rootProject.file("versions/1.21.1/mc/src/client/java"))
+		resources.srcDir(new File(commonDir, "src/main/resources"))
+		resources.srcDir(new File(commonDir, "src/client/resources"))
+		resources.srcDir(rootProject.file("versions/1.21.1/mc/src/client/resources"))
+	}
+}
+
+repositories {
+	exclusiveContent {
+		forRepository { maven { url = "https://api.modrinth.com/maven" } }
+		filter { includeGroup "maven.modrinth" }
+	}
+	exclusiveContent {
+		forRepository { maven { url = "https://maven.maxhenkel.de/repository/public" } }
+		filter { includeGroup "de.maxhenkel.voicechat" }
+	}
+	exclusiveContent {
+		forRepository { mavenCentral() }
+		filter {
+			includeGroup "xyz.jpenilla"
+			// Clipes de vídeo (1.6): Concentus (Opus, BSD) para o som.
+			includeGroup "io.github.jaredmdobson"
+		}
+	}
+}
+
+// -Pjoin: os clientes entram direto no servidor de teste NeoForge (127.0.0.1:25567, porta do run/1.21.1-neoforge-server/server.properties).
+def joinArgs = providers.gradleProperty("join").isPresent() ? ["--quickPlayMultiplayer", "127.0.0.1:25567"] : []
+
+neoForge {
+	version = project.neo_version
+
+	runs {
+		client {
+			client()
+			gameDirectory = rootProject.file("run/1.21.1-neoforge")
+			programArguments.addAll(joinArgs)
+			// -Pshots [-Pcall=<número>]: roteiro de capturas "dev" (DevShots, só no ambiente de desenvolvimento), sem o assistente de boas-vindas.
+			// -Pshots=cam: só a câmera, direto no mundo local "New World" (sem servidor; com -Pshaders confere o braço com shader).
+			if (providers.gradleProperty("shots").isPresent()) {
+				def shotsRole = providers.gradleProperty("shots").get() == "cam" ? "cam" : "dev"
+				if (shotsRole == "cam") {
+					programArguments.addAll(["--quickPlaySingleplayer", "New World"])
+				}
+				systemProperty "hpdev.shots", shotsRole
+				systemProperty "hpdev.call", providers.gradleProperty("call").getOrElse("")
+				systemProperty "handyphone.intro", "off"
+			}
+		}
+		// Segundo cliente ("Bia"), para ter com quem trocar mensagens: ./gradlew :neoforge1.21.1:runClient2
+		client2 {
+			client()
+			gameDirectory = rootProject.file("run/1.21.1-neoforge-client2")
+			programArguments.addAll("--username", "Bia")
+			programArguments.addAll(joinArgs)
+			// -Pshots: roteiro "bia" (segura o celular, depois atende a ligação que chegar).
+			if (providers.gradleProperty("shots").isPresent()) {
+				systemProperty "hpdev.shots", "bia"
+				systemProperty "handyphone.intro", "off"
+			}
+		}
+		server {
+			server()
+			gameDirectory = rootProject.file("run/1.21.1-neoforge-server")
+			programArgument "--nogui"
+		}
+	}
+
+	mods {
+		"handyphone" {
+			sourceSet(sourceSets.main)
+		}
+	}
+}
+
+dependencies {
+	// APIs opcionais que o common toca (VoiceLink, SquaremapLink); o mod em si não vai no jar.
+	compileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+	compileOnly "xyz.jpenilla:squaremap-api:${project.squaremap_api_version}"
+	// Som dos clipes de vídeo (1.6): Concentus (Opus, BSD), embutido no jar (jar-in-jar; quem grava e quem assiste precisa dele).
+	jarJar(implementation("io.github.jaredmdobson:concentus:${project.concentus_version}"))
+	additionalRuntimeClasspath "io.github.jaredmdobson:concentus:${project.concentus_version}"
+	// Só no ambiente de teste (não vão no jar): -Pvoice = Simple Voice Chat, -Pmap = squaremap, -Pshaders = Iris, nas versões NeoForge 1.21.1.
+	if (project.hasProperty("voice")) {
+		runtimeOnly "maven.modrinth:simple-voice-chat:${project.neo_voicechat_version}"
+	}
+	if (project.hasProperty("map")) {
+		runtimeOnly "maven.modrinth:squaremap:${project.neo_squaremap_version}"
+	}
+	// -Pshaders: Iris e Sodium do NeoForge 1.21.1 (o pacote de shader fica em run/1.21.1-neoforge/shaderpacks, ligado no run/1.21.1-neoforge/config/iris.properties;
+	// tecla K liga e desliga).
+	if (project.hasProperty("shaders")) {
+		runtimeOnly "maven.modrinth:iris:${project.neo_iris_version}"
+		runtimeOnly "maven.modrinth:sodium:${project.neo_sodium_version}"
+	}
+}
+
+// O jar publicado no padrão handyphone-<versão do mod>-<loader>-<versão do Minecraft>.jar, em build/libs/ da raiz; a versão dentro do
+// mod (neoforge.mods.toml) continua <versão>+1.21.1.
+tasks.named("jar") {
+	archiveFileName = "handyphone-${rootProject.version}-neoforge-${project.neo_minecraft_version}.jar"
+	destinationDirectory = rootProject.layout.projectDirectory.dir("build/libs")
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 21
+	it.options.encoding = "UTF-8"
+}
+
+processResources {
+	def props = [version: project.version, minecraft_version: project.neo_minecraft_version, neo_version: project.neo_version]
+	inputs.properties props
+	filesMatching("META-INF/neoforge.mods.toml") {
+		expand props
+	}
+}

@@ -1,0 +1,28 @@
+{
+	"schemaVersion": 1,
+	"id": "handyphone",
+	"version": "${version}",
+	"name": "Migzu's HandyPhone",
+	"description": "A real phone in Minecraft: messages, photos, location, calls and more.",
+	"authors": ["Migzu"],
+	"license": "All-Rights-Reserved",
+	"icon": "assets/handyphone/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": ["dev.migzu.handyphone.fabric1211.HandyPhoneFabric"],
+		"client": ["dev.migzu.handyphone.fabric1211.client.HandyPhoneFabricClient"],
+		"voicechat": ["dev.migzu.handyphone.server.VoiceLink"]
+	},
+	"mixins": [
+		{ "config": "handyphone.mc.mixins.json", "environment": "client" }
+	],
+	"depends": {
+		"fabricloader": ">=0.16.0",
+		"minecraft": "~1.21.1",
+		"java": ">=21",
+		"fabric-api": "*"
+	},
+	"suggests": {
+		"voicechat": "*"
+	}
+}

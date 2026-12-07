@@ -6,7 +6,7 @@ plugins {
 // O plugin Paper: só o lado do servidor do HandyPhone. Os jogadores continuam com o mod Fabric no cliente (mesmo protocolo,
 // mesmos bytes). O jar leva as classes de common/src/main (protocolo, serviço, idiomas), sem o PhoneOS nem os recursos do cliente;
 // o Gson e o slf4j já vêm no Paper e não entram.
-// A pasta build/ é a da raiz (build/libs/handyphone-paper-<versão>.jar), como no fabric/.
+// A pasta build/ é a da raiz (build/libs/handyphone-<versão>-paper-26.3.jar), como no fabric26.3.
 layout.buildDirectory = rootProject.layout.projectDirectory.dir("build/paper")
 
 def commonDir = rootProject.file("common")
@@ -70,7 +70,8 @@ processResources {
 
 // O jar do plugin: as classes e os idiomas do common/src/main (já entram pelo source set), o plugin.yml e a licença; nada do cliente.
 jar {
-	// O jar fica em build/libs, ao lado do do mod Fabric (handyphone-<versão>.jar).
+	// O jar fica em build/libs, ao lado dos jars do mod, no padrão handyphone-<versão do mod>-<loader>-<versão do Minecraft>.jar.
+	archiveFileName = "handyphone-${project.version}-paper-${project.minecraft_version}.jar"
 	destinationDirectory = rootProject.layout.projectDirectory.dir("build/libs")
 	from(rootProject.file("LICENSE")) {
 		rename { "LICENSE_handyphone" }
@@ -78,8 +79,8 @@ jar {
 }
 
 // Servidor Paper de verdade para desenvolver: ./gradlew :paper:runPaperServer [-Pvoice] [-Pmap]
-// (o nome não é runServer de propósito: o ./gradlew runServer da raiz é o do Fabric, e um runServer aqui rodaria os dois).
-// Pasta run-paper/ na raiz, modo offline, porta 25566 (o Fabric de teste usa a 25565), com o plugin recém-compilado.
+// (o nome não é runServer de propósito: o ./gradlew runServer da raiz rodaria o de todos os loaders, e um runServer aqui rodaria os dois).
+// Pasta run/26.3-paper/ na raiz, modo offline, porta 25566 (o Fabric de teste usa a 25565), com o plugin recém-compilado.
 // -Pvoice baixa o Simple Voice Chat (Paper) e -Pmap o squaremap, como no Fabric.
 tasks.named("runServer") {
 	// A tarefa padrão do run-paper não é usada (ver acima); fica desligada para não rodar junto do runServer do Fabric.
@@ -89,7 +90,7 @@ tasks.register("runPaperServer", xyz.jpenilla.runpaper.task.RunServer) {
 	group = "run paper"
 	description = "Sobe um Paper ${project.paper_version} com o HandyPhone (-Pvoice, -Pmap opcionais)."
 	minecraftVersion(project.paper_version)
-	runDirectory = rootProject.layout.projectDirectory.dir("run-paper")
+	runDirectory = rootProject.layout.projectDirectory.dir("run/26.3-paper")
 	pluginJars.from(tasks.named("jar").flatMap { it.archiveFile })
 	systemProperty("com.mojang.eula.agree", "true")
 	minHeapSize = "1G"
@@ -101,7 +102,7 @@ tasks.register("runPaperServer", xyz.jpenilla.runpaper.task.RunServer) {
 	if (project.hasProperty("map")) {
 		downloadPlugins { modrinth("squaremap", project.paper_squaremap_version) }
 	}
-	def runDir = rootProject.file("run-paper")
+	def runDir = rootProject.file("run/26.3-paper")
 	doFirst {
 		runDir.mkdirs()
 		def props = new File(runDir, "server.properties")

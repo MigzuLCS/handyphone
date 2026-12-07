@@ -3,7 +3,7 @@
 //   main   = protocolo (PhonePayloads sobre PhoneBuf), lógica do servidor (PhoneService, ligações, localização, fotos,
 //            config, disco), idiomas (lang/, que o servidor também lê) e o codec das fotos;
 //   client = o PhoneOS (Java2D) e os recursos do celular que qualquer carregador do jogo usa (fontes, sons, texturas).
-// O fabric/ compila estas fontes dentro do próprio jar (ver fabric/build.gradle); aqui elas compilam sozinhas, o que prova
+// Cada loader (versions/<versão>/<loader>) compila estas fontes dentro do próprio jar (ver versions/26.3/fabric/build.gradle); aqui elas compilam sozinhas, o que prova
 // que nada do jogo entrou, e os testes JUnit rodam sem jogo: ./gradlew :common:test
 plugins {
 	id 'java-library'
@@ -46,8 +46,8 @@ dependencies {
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
-// Java 17 (desde 2026-12-02): o Forge 1.20.1 roda em Java 17 (era 21 desde 2026-12-01, pelo NeoForge 1.21.1). O fabric/ e o paper/
-// compilam estas mesmas fontes em 25 e o neoforge/ em 21; aqui, em 17, o build falha se entrar algo do Java 18+ no common
+// Java 17 (desde 2026-12-02): o Forge 1.20.1 roda em Java 17 (era 21 desde 2026-12-01, pelo NeoForge 1.21.1). O fabric26.3 e o paper/
+// compilam estas mesmas fontes em 25 e o neoforge1.21.1 e o fabric1.21.1 em 21; aqui, em 17, o build falha se entrar algo do Java 18+ no common
 // (getFirst/getLast/removeLast/addFirst de List, Locale.of...). Os testes (JUnit, só aqui) seguem em 21.
 tasks.withType(JavaCompile).configureEach {
 	it.options.release = it.name == "compileTestJava" ? 21 : 17

@@ -1,0 +1,231 @@
+plugins {
+	// O 1.20.1 tem nomes ofuscados: Loom no modo com remapeamento (fabric-loom-remap), o mesmo jar e a mesma versão do Loom do fabric/ (26.3).
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+}
+
+// O port Fabric para o Minecraft 1.20.1 (plano: docs/planos/fabric-1.20.1-1.21.1.md). Como o neoforge/, leva no próprio jar as fontes e os
+// recursos do common/ (main e client) e do mc1.20.1/ (o cliente que só usa o jogo puro), num source set só; aqui fica só a cola com o Fabric.
+// Nomes da Mojang no código (os do mc1.20.1/); o remapJar passa tudo para intermediary, inclusive as anotações dos mixins (sem refmap). Roda em Java 17 (o Gradle
+// acha o JDK 17 em ~/.jdks sozinho). Pastas de jogo: run/1.20.1-fabric/ (cliente), run/1.20.1-fabric-server/ (servidor), run/1.20.1-fabric-client2/.
+// Jar: build/libs/handyphone-<versão>-fabric-1.20.1.jar (o remapJar; o -dev.jar, em build/fabric1.20.1/devlibs, é só de desenvolvimento).
+layout.buildDirectory = rootProject.layout.projectDirectory.dir("build/fabric1.20.1")
+
+def commonDir = rootProject.file("common")
+def mcDir = rootProject.file("versions/1.20.1/mc")
+
+base {
+	archivesName = "handyphone-fabric"
+}
+version = "${project.version}+${project.fabric1201_minecraft_version}"
+
+java {
+	toolchain.languageVersion = JavaLanguageVersion.of(17)
+}
+
+sourceSets {
+	main {
+		java.srcDir(new File(commonDir, "src/main/java"))
+		java.srcDir(new File(commonDir, "src/client/java"))
+		java.srcDir(new File(mcDir, "src/client/java"))
+		resources.srcDir(new File(commonDir, "src/main/resources"))
+		resources.srcDir(new File(commonDir, "src/client/resources"))
+		resources.srcDir(new File(mcDir, "src/client/resources"))
+	}
+}
+
+repositories {
+	exclusiveContent {
+		forRepository { maven { url = "https://api.modrinth.com/maven" } }
+		filter { includeGroup "maven.modrinth" }
+	}
+	exclusiveContent {
+		forRepository { maven { url = "https://maven.maxhenkel.de/repository/public" } }
+		filter { includeGroup "de.maxhenkel.voicechat" }
+	}
+	exclusiveContent {
+		forRepository { mavenCentral() }
+		filter {
+			includeGroup "xyz.jpenilla"
+			// Clipes de vídeo (1.6): Concentus (Opus, BSD) para o som.
+			includeGroup "io.github.jaredmdobson"
+		}
+	}
+}
+
+// -Pjoin: os clientes entram direto no servidor de teste (127.0.0.1:25570, porta do run/1.20.1-fabric-server/server.properties).
+def joinArgs = providers.gradleProperty("join").isPresent() ? ["--quickPlayMultiplayer", "127.0.0.1:25570"] : []
+
+// -Pshots[=hand|cam|dev]: roteiro de capturas (DevShots, só no ambiente de desenvolvimento), sem o assistente de boas-vindas. hand (padrão):
+// celular na mão, apps, temas, F5; cam: só a câmera no mundo local "New World" (sem servidor); dev (-Pcall=<número>): câmera, Galeria, Mapa,
+// rota, F5 e ligação. No runClient2 a Bia segura o celular e atende. Dê op ao Dev pelo RCON antes. Capturas em run/1.20.1-fabric*/screenshots/fb*.png.
+def shotsAsked = providers.gradleProperty("shots")
+def shotsRole = shotsAsked.isPresent() ? (shotsAsked.get() in ["cam", "dev"] ? shotsAsked.get() : "hand") : ""
+
+loom {
+	runs {
+		client {
+			runDir "../../../run/1.20.1-fabric"
+			programArgs "--username", "Dev"
+			if (shotsRole == "cam") {
+				programArgs "--quickPlaySingleplayer", "New World"
+			} else {
+				programArgs(*joinArgs)
+			}
+			if (!shotsRole.isEmpty()) {
+				property "hpdev.shots", shotsRole
+				property "hpdev.call", providers.gradleProperty("call").getOrElse("")
+				property "handyphone.intro", "off"
+			}
+		}
+		server {
+			runDir "../../../run/1.20.1-fabric-server"
+			programArgs "--nogui"
+		}
+		// Segundo cliente ("Bia"): ./gradlew :fabric1.20.1:runClient2
+		client2 {
+			client()
+			name = "Minecraft Client 2 (1.20.1)"
+			runDir "../../../run/1.20.1-fabric-client2"
+			programArgs "--username", "Bia"
+			programArgs(*joinArgs)
+			if (!shotsRole.isEmpty()) {
+				property "hpdev.shots", "bia"
+				property "handyphone.intro", "off"
+			}
+			ideConfigGenerated false
+		}
+	}
+
+	mods {
+		"handyphone" {
+			sourceSet sourceSets.main
+		}
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.fabric1201_minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${project.fabric1201_loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric1201_api_version}"
+
+	// APIs opcionais que o common toca (VoiceLink, SquaremapLink); os mods não vão no jar.
+	compileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+	// Sem as dependências: o Adventure 5 que a API puxa pede Java 21 (como no common e no forge/).
+	compileOnly("xyz.jpenilla:squaremap-api:${project.squaremap_api_version}") { transitive = false }
+
+	// Som dos clipes de vídeo (1.6): Concentus (Opus, BSD), embutido no jar (jar-in-jar do Loom).
+	implementation "io.github.jaredmdobson:concentus:${project.concentus_version}"
+	include "io.github.jaredmdobson:concentus:${project.concentus_version}"
+
+	// Só no ambiente de teste (não vão no jar): -Pvoice = Simple Voice Chat, -Pmap = squaremap, -Pshaders = Iris + Sodium, nas versões Fabric 1.20.1.
+	if (project.hasProperty("voice")) {
+		modLocalRuntime "maven.modrinth:simple-voice-chat:${project.fabric1201_voicechat_version}"
+	}
+	if (project.hasProperty("map")) {
+		modLocalRuntime "maven.modrinth:squaremap:${project.fabric1201_squaremap_version}"
+		modLocalRuntime files({ -> nestedJars("maven.modrinth:squaremap:${project.fabric1201_squaremap_version}", "squaremap") })
+	}
+	if (project.hasProperty("shaders")) {
+		modLocalRuntime "maven.modrinth:iris:${project.fabric1201_iris_version}"
+		modLocalRuntime files({ -> nestedJars("maven.modrinth:iris:${project.fabric1201_iris_version}", "iris") })
+		modLocalRuntime "maven.modrinth:sodium:${project.fabric1201_sodium_version}"
+		modLocalRuntime files({ -> nestedJars("maven.modrinth:sodium:${project.fabric1201_sodium_version}", "sodium") })
+	}
+}
+
+// Teste do jar publicado, fora do ambiente de desenvolvimento (frente 4): o servidor pelo instalador oficial do Fabric e o cliente com o jogo
+// em nomes intermediary, como no launcher, ambos com o remapJar e a Fabric API de produção (os jars dos sites, sem remapear).
+//   ./gradlew :fabric1.20.1:prodServer [-Pvoice] [-Pmap]   (pasta run/1.20.1-fabric-prod-server/, porta 25570 como o de teste)
+//   ./gradlew :fabric1.20.1:prodClient [-Pvoice] [-Pjoin] [-Pnomod]  (pasta run/1.20.1-fabric-prod/; -Pnomod = sem o HandyPhone)
+// -Pprodloader=<versão> troca o Fabric Loader do teste (padrão: o do desenvolvimento).
+configurations {
+	prodMods { transitive = false }
+	prodServerMods { transitive = false }
+	prodClientMods { transitive = false }
+}
+
+dependencies {
+	prodMods "net.fabricmc.fabric-api:fabric-api:${project.fabric1201_api_version}"
+	if (project.hasProperty("voice")) {
+		prodMods "maven.modrinth:simple-voice-chat:${project.fabric1201_voicechat_version}"
+	}
+	if (project.hasProperty("map")) {
+		prodServerMods "maven.modrinth:squaremap:${project.fabric1201_squaremap_version}"
+	}
+}
+
+def prodLoader = providers.gradleProperty("prodloader").getOrElse(project.fabric1201_loader_version)
+
+tasks.register("prodServer", net.fabricmc.loom.task.prod.ServerProductionRunTask) {
+	group = "fabric"
+	loaderVersion = prodLoader
+	minecraftVersion = project.fabric1201_minecraft_version
+	installerVersion = "1.1.2"
+	mods.from(tasks.named("remapJar"))
+	mods.from(configurations.prodMods)
+	mods.from(configurations.prodServerMods)
+	runDir = rootProject.layout.projectDirectory.dir("run/1.20.1-fabric-prod-server")
+	programArgs.add("--nogui")
+}
+
+tasks.register("prodClient", net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+	group = "fabric"
+	minecraftVersion = project.fabric1201_minecraft_version
+	// -Pnomod: o mesmo cliente sem o HandyPhone (quem entra num servidor com o mod sem tê-lo instalado).
+	if (!project.hasProperty("nomod")) {
+		mods.from(tasks.named("remapJar"))
+	}
+	mods.from(configurations.prodMods)
+	mods.from(configurations.prodClientMods)
+	runDir = rootProject.layout.projectDirectory.dir("run/1.20.1-fabric-prod")
+	programArgs.addAll("--username", "Prod")
+	programArgs.addAll(joinArgs)
+}
+
+// O Loom no modo com remapeamento tira os jars embutidos (META-INF/jars) dos mods de que o ambiente de teste depende, e o squaremap (cloud,
+// adventure-platform-fabric, Cardinal Components) e o Iris (glsl-transformer etc.) não sobem sem eles. Aqui eles saem do próprio jar do mod
+// (e dos jars dentro deles) para build/fabric1.20.1/nested/<nome>/ e entram como mods à parte. Só com -Pmap/-Pshaders; nada disso vai no jar.
+List<File> nestedJars(String notation, String name) {
+	def jar = configurations.detachedConfiguration(dependencies.create(notation)).tap { transitive = false }.singleFile
+	def outDir = layout.buildDirectory.dir("nested/${name}").get().asFile
+	outDir.mkdirs()
+	def found = []
+	def extract
+	extract = { File source ->
+		new java.util.zip.ZipFile(source).withCloseable { zip ->
+			zip.entries().findAll { !it.directory && it.name.startsWith("META-INF/jars/") && it.name.endsWith(".jar") }.each { entry ->
+				def target = new File(outDir, entry.name.substring(entry.name.lastIndexOf('/') + 1))
+				if (!target.isFile() || target.length() != entry.size) {
+					zip.getInputStream(entry).withCloseable { input ->
+						java.nio.file.Files.copy(input, target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+					}
+				}
+				found << target
+				extract(target)
+			}
+		}
+	}
+	extract(jar)
+	return found
+}
+
+// O jar publicado (remapJar) no padrão handyphone-<versão do mod>-<loader>-<versão do Minecraft>.jar, em build/libs/ da raiz; a versão
+// dentro do mod (fabric.mod.json) continua <versão>+1.20.1.
+tasks.named("remapJar") {
+	archiveFileName = "handyphone-${rootProject.version}-fabric-1.20.1.jar"
+	destinationDirectory = rootProject.layout.projectDirectory.dir("build/libs")
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 17
+	it.options.encoding = "UTF-8"
+}
+
+processResources {
+	def props = [version: project.version, minecraft_version: project.fabric1201_minecraft_version]
+	inputs.properties props
+	filesMatching("fabric.mod.json") {
+		expand props
+	}
+}

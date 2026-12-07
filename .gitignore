@@ -28,7 +28,7 @@ bin/
 
 *.DS_Store
 
-# fabric
+# pastas de jogo de teste (run/<versão>-<loader>[-client2|-server|-prod|-prod-server]/, ver CLAUDE.md)
 
 run/
 
@@ -38,14 +38,3 @@ hs_err_*.log
 replay_*.log
 *.hprof
 *.jfr
-run-server/
-run-client2/
-
-# servidor Paper de teste
-run-paper/
-run-neoforge/
-run-neoforge-server/
-run-neoforge-client2/
-run-forge/
-run-forge-server/
-run-forge-client2/
