@@ -1,0 +1,300 @@
+plugins {
+	// O 1.21.11 ainda é ofuscado: Loom com remapeamento (fabric-loom-remap, o mesmo jar e a mesma versão do Loom do fabric26.3), como o fabric1.21.1.
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+}
+
+// O port Fabric para o Minecraft 1.21.11 (medição e mudanças: docs/planos/1.21.11-medicao.md). As fontes são uma CÓPIA das do fabric26.3
+// (main, client, gametest), adaptadas: a 1.21.11 já desenha por SubmitNodeCollector e tem o HUD, os avatares e o Identifier da linha 26.x, mas usa
+// GLFW (não SDL) e o pacote com.mojang.blaze3d (não renderpearl). Toda correção no fabric26.3 tem de ser repetida aqui (decisão do Migzu, 2026-12-07:
+// cópia, sem separar um versions/1.21.11/mc por enquanto). O common/ entra no jar como no fabric26.3 (main <- common/src/main, client <- common/src/client).
+// Nomes da Mojang no código; o remapJar passa tudo para intermediary, inclusive as anotações dos mixins (sem refmap). Roda em Java 21 (o Gradle acha o
+// JDK 21 em ~/.jdks). Pastas de jogo: run/1.21.11-fabric/ (cliente "Dev"), run/1.21.11-fabric-client2/ ("Bia"), run/1.21.11-fabric-server/ (porta 25571,
+// RCON 127.0.0.1:25581 senha handyphone-dev). Jar: build/libs/handyphone-<versão>-fabric-1.21.11.jar (o remapJar; o -dev.jar, em
+// build/fabric1.21.11/devlibs, é só de desenvolvimento).
+
+layout.buildDirectory = rootProject.layout.projectDirectory.dir("build/fabric1.21.11")
+
+def commonDir = rootProject.file("common")
+
+base {
+	archivesName = "handyphone-fabric"
+}
+version = "${project.version}+${project.fabric12111_minecraft_version}"
+
+java {
+	toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+repositories {
+	exclusiveContent {
+		forRepository { maven { url = "https://api.modrinth.com/maven" } }
+		filter { includeGroup "maven.modrinth" }
+	}
+	exclusiveContent {
+		forRepository { maven { url = "https://maven.maxhenkel.de/repository/public" } }
+		filter { includeGroup "de.maxhenkel.voicechat" }
+	}
+	exclusiveContent {
+		forRepository { mavenCentral() }
+		filter {
+			includeGroup "xyz.jpenilla"
+			includeGroup "io.github.jaredmdobson"
+		}
+	}
+}
+
+// -Pjoin: os clientes entram direto no servidor de teste (127.0.0.1:25571, porta do run/1.21.11-fabric-server/server.properties).
+def joinArgs = providers.gradleProperty("join").isPresent() ? ["--quickPlayMultiplayer", "127.0.0.1:25571"] : []
+
+loom {
+	splitEnvironmentSourceSets()
+
+	runs {
+		client {
+			runDir "../../../run/1.21.11-fabric"
+			programArgs "--username", "Dev"
+			programArgs(*joinArgs)
+		}
+		server {
+			runDir "../../../run/1.21.11-fabric-server"
+			programArgs "--nogui"
+		}
+		// Segundo cliente ("Bia"): ./gradlew :fabric1.21.11:runClient2
+		client2 {
+			client()
+			name = "Minecraft Client 2 (1.21.11)"
+			runDir "../../../run/1.21.11-fabric-client2"
+			programArgs "--username", "Bia"
+			programArgs(*joinArgs)
+			ideConfigGenerated false
+		}
+	}
+
+	mods {
+		"handyphone" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+sourceSets {
+	main {
+		java.srcDir(new File(commonDir, "src/main/java"))
+		resources.srcDir(new File(commonDir, "src/main/resources"))
+	}
+	client {
+		java.srcDir(new File(commonDir, "src/client/java"))
+		resources.srcDir(new File(commonDir, "src/client/resources"))
+	}
+}
+
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "handyphone-test"
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.fabric12111_minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${project.fabric12111_loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric12111_api_version}"
+
+	compileOnly "xyz.jpenilla:squaremap-api:${project.squaremap_api_version}"
+	compileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+
+	clientImplementation "io.github.jaredmdobson:concentus:${project.concentus_version}"
+	include "io.github.jaredmdobson:concentus:${project.concentus_version}"
+
+	// Só no ambiente de teste (não vão no jar): -Pvoice = Simple Voice Chat, -Pmap = squaremap, -Pshaders = Iris + Sodium, nas versões Fabric 1.21.11.
+	if (project.hasProperty("voice")) {
+		modLocalRuntime "maven.modrinth:simple-voice-chat:${project.fabric12111_voicechat_version}"
+	}
+	if (project.hasProperty("map")) {
+		modLocalRuntime "maven.modrinth:squaremap:${project.fabric12111_squaremap_version}"
+		modLocalRuntime files({ -> nestedJars("maven.modrinth:squaremap:${project.fabric12111_squaremap_version}", "squaremap") })
+	}
+	if (project.hasProperty("shaders")) {
+		modLocalRuntime "maven.modrinth:iris:${project.fabric12111_iris_version}"
+		modLocalRuntime files({ -> nestedJars("maven.modrinth:iris:${project.fabric12111_iris_version}", "iris") })
+		modLocalRuntime "maven.modrinth:sodium:${project.fabric12111_sodium_version}"
+		modLocalRuntime files({ -> nestedJars("maven.modrinth:sodium:${project.fabric12111_sodium_version}", "sodium") })
+	}
+}
+
+// Teste do jar publicado, fora do ambiente de desenvolvimento (como no fabric1.21.1): o servidor pelo instalador oficial do Fabric e o cliente com o
+// jogo em nomes intermediary, como no launcher, ambos com o remapJar e a Fabric API de produção (os jars dos sites, sem remapear).
+//   ./gradlew :fabric1.21.11:prodServer [-Pvoice] [-Pmap]   (pasta run/1.21.11-fabric-prod-server/, porta 25571 como o de teste)
+//   ./gradlew :fabric1.21.11:prodClient [-Pvoice] [-Pjoin] [-Pnomod] [-Pshaders]  (pasta run/1.21.11-fabric-prod/; -Pnomod = sem o HandyPhone)
+// -Pprodloader=<versão> troca o Fabric Loader do teste (padrão: o do desenvolvimento).
+configurations {
+	prodMods { transitive = false }
+	prodServerMods { transitive = false }
+	prodClientMods { transitive = false }
+}
+
+dependencies {
+	prodMods "net.fabricmc.fabric-api:fabric-api:${project.fabric12111_api_version}"
+	if (project.hasProperty("voice")) {
+		prodMods "maven.modrinth:simple-voice-chat:${project.fabric12111_voicechat_version}"
+	}
+	if (project.hasProperty("map")) {
+		prodServerMods "maven.modrinth:squaremap:${project.fabric12111_squaremap_version}"
+	}
+	if (project.hasProperty("shaders")) {
+		prodClientMods "maven.modrinth:iris:${project.fabric12111_iris_version}"
+		prodClientMods "maven.modrinth:sodium:${project.fabric12111_sodium_version}"
+	}
+}
+
+def prodLoader = providers.gradleProperty("prodloader").getOrElse(project.fabric12111_loader_version)
+
+tasks.register("prodServer", net.fabricmc.loom.task.prod.ServerProductionRunTask) {
+	group = "fabric"
+	loaderVersion = prodLoader
+	minecraftVersion = project.fabric12111_minecraft_version
+	installerVersion = "1.1.2"
+	mods.from(tasks.named("remapJar"))
+	mods.from(configurations.prodMods)
+	mods.from(configurations.prodServerMods)
+	runDir = rootProject.layout.projectDirectory.dir("run/1.21.11-fabric-prod-server")
+	programArgs.add("--nogui")
+}
+
+tasks.register("prodClient", net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+	group = "fabric"
+	minecraftVersion = project.fabric12111_minecraft_version
+	// -Pnomod: o mesmo cliente sem o HandyPhone (quem entra num servidor com o mod sem tê-lo instalado).
+	if (!project.hasProperty("nomod")) {
+		mods.from(tasks.named("remapJar"))
+	}
+	mods.from(configurations.prodMods)
+	mods.from(configurations.prodClientMods)
+	runDir = rootProject.layout.projectDirectory.dir("run/1.21.11-fabric-prod")
+	programArgs.addAll("--username", "Prod")
+	programArgs.addAll(joinArgs)
+}
+
+// O Loom no modo com remapeamento tira os jars embutidos (META-INF/jars) dos mods de que o ambiente de teste depende, e o squaremap (cloud,
+// adventure-platform-fabric) e o Iris (glsl-transformer etc.) não sobem sem eles. Aqui eles saem do próprio jar do mod (e dos jars dentro deles)
+// para build/fabric1.21.11/nested/<nome>/ e entram como mods à parte. Só com -Pmap/-Pshaders; nada disso vai no jar. (Cópia do fabric1.21.1.)
+List<File> nestedJars(String notation, String name) {
+	def jar = configurations.detachedConfiguration(dependencies.create(notation)).tap { transitive = false }.singleFile
+	def outDir = layout.buildDirectory.dir("nested/${name}").get().asFile
+	outDir.mkdirs()
+	def found = []
+	def extract
+	extract = { File source ->
+		new java.util.zip.ZipFile(source).withCloseable { zip ->
+			zip.entries().findAll { !it.directory && it.name.startsWith("META-INF/jars/") && it.name.endsWith(".jar") }.each { entry ->
+				def target = new File(outDir, entry.name.substring(entry.name.lastIndexOf('/') + 1))
+				if (!target.isFile() || target.length() != entry.size) {
+					zip.getInputStream(entry).withCloseable { input ->
+						java.nio.file.Files.copy(input, target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+					}
+				}
+				found << target
+				extract(target)
+			}
+		}
+	}
+	extract(jar)
+	return found
+}
+
+// Com -Pshaders, o teste automático liga o shader de build/shaderpacks (zip + iris.properties), como no fabric26.3.
+if (project.hasProperty("shaders")) {
+	def shaderSource = new File(rootDir, "build/shaderpacks")
+	def shaderRunDir = file("build/run/clientGameTest")
+	tasks.matching { it.name == "runClientGameTest" }.configureEach {
+		doFirst {
+			def packs = new File(shaderRunDir, "shaderpacks")
+			def config = new File(shaderRunDir, "config")
+			packs.mkdirs()
+			config.mkdirs()
+			def shaderFiles = shaderSource.listFiles() ?: new File[0]
+			shaderFiles.each { f ->
+				if (f.name.endsWith(".zip")) {
+					java.nio.file.Files.copy(f.toPath(), new File(packs, f.name).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+				} else if (f.name == "iris.properties") {
+					java.nio.file.Files.copy(f.toPath(), new File(config, f.name).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+				}
+			}
+		}
+	}
+}
+
+processResources {
+	def props = [version: project.version]
+	inputs.properties props
+	filesMatching("fabric.mod.json") {
+		expand props
+	}
+}
+
+// A licença no jar, com o mesmo nome do fabric26.3 (LICENSE_handyphone).
+jar {
+	from(rootProject.file("LICENSE")) {
+		rename { "${it}_handyphone" }
+	}
+}
+
+// O jar publicado (remapJar) no padrão handyphone-<versão do mod>-<loader>-<versão do Minecraft>.jar, em build/libs/ da raiz; a versão
+// dentro do mod (fabric.mod.json) é <versão>+1.21.11.
+tasks.named("remapJar") {
+	archiveFileName = "handyphone-${rootProject.version}-fabric-1.21.11.jar"
+	destinationDirectory = rootProject.layout.projectDirectory.dir("build/libs")
+}
+
+// Variantes regionais dos idiomas (es_mx, de_at, fr_ca, pt_pt...), como no fabric26.3: o Minecraft carrega só o inglês e o idioma escolhido, então o
+// build copia o idioma-base para as variantes em build/fabric1.21.11/generated/langVariants. O arquivo próprio de uma variante no repositório vence a cópia.
+def langVariants = [
+	"es_es": ["es_mx", "es_ar", "es_cl", "es_ec", "es_uy", "es_ve"],
+	"de_de": ["de_at", "de_ch"],
+	"fr_fr": ["fr_ca"],
+	"pt_br": ["pt_pt"]
+]
+def langVariantsDir = layout.buildDirectory.dir("generated/langVariants")
+def langSourceDir = new File(commonDir, "src/main/resources/assets/handyphone/lang")
+def langVariantsTask = tasks.register("langVariants", Sync) {
+	into(langVariantsDir.map { it.dir("assets/handyphone/lang") })
+	langVariants.each { base, targets ->
+		targets.each { target ->
+			if (!new File(langSourceDir, "${target}.json").exists()) {
+				from(langSourceDir) {
+					include "${base}.json"
+					rename { "${target}.json" }
+				}
+			}
+		}
+	}
+}
+tasks.named("processResources") {
+	dependsOn(langVariantsTask)
+	from(langVariantsDir)
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 21
+	it.options.encoding = "UTF-8"
+}
+
+// Como no fabric26.3: os testes de jogo rodam sem o Natal e sem o assistente de boas-vindas.
+tasks.matching { it.name == "runClientGameTest" }.configureEach {
+	systemProperty "handyphone.season", project.findProperty("season") ?: "off"
+	systemProperty "handyphone.intro", project.findProperty("intro") ?: "off"
+	// Sincronizador de rede da API de teste desligado (só existe na API de teste da Fabric 1.21.x; a da 26.3 não o tem mais).
+	// Ele conta os pacotes "em voo" em contadores estáticos que o cliente e o servidor dedicado (no mesmo processo) dividem;
+	// ao desconectar, o cliente zera o contador dele, mas o servidor ainda manda pacotes à conexão que está fechando
+	// (o celular manda o sync inicial, miniaturas e afins logo depois de entrar). Esses nunca chegam, o contador fica acima de
+	// zero e, 10 s depois, a API acusa "Network synchronizer in invalid state" (visto no PhonePhotosTest, que entra e sai do
+	// mesmo servidor várias vezes). É do ambiente de teste, não do mod. -Pnetsync liga de novo para reproduzir.
+	if (!project.hasProperty("netsync")) {
+		systemProperty "fabric.client.gametest.disableNetworkSynchronizer", "true"
+	}
+}

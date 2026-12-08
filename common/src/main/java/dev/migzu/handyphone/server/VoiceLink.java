@@ -74,7 +74,9 @@ public final class VoiceLink implements VoicechatPlugin {
 		Class<?> clip;
 		try {
 			clip = Class.forName("dev.migzu.handyphone.client.clip.ClipVoicePlugin");
-		} catch (ClassNotFoundException | LinkageError e) {
+		} catch (ClassNotFoundException | LinkageError | RuntimeException e) {
+			// Num servidor Fabric de produção a classe está no jar, mas o Fabric Loader recusa classes do cliente com uma
+			// RuntimeException ("Cannot load class ... in environment type SERVER"), que derrubava o registro e deixava um ERROR do SVC no log.
 			return;
 		}
 		try {

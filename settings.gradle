@@ -31,6 +31,7 @@ def modules = [
 	'mc1.20.1'      : 'versions/1.20.1/mc',
 	'fabric1.20.1'  : 'versions/1.20.1/fabric',
 	'forge1.20.1'   : 'versions/1.20.1/forge',
+	'fabric1.21.11' : 'versions/1.21.11/fabric',
 ]
 modules.each { name, dir ->
 	include name
