@@ -1,0 +1,211 @@
+plugins {
+	id 'java-library'
+	id 'net.neoforged.moddev' version "${moddev_version}"
+}
+
+// Port NeoForge 1.21.11 (docs/planos/neoforge-1.21.11.md): cópia do versions/1.21.1/neoforge com o cliente de versions/1.21.11/mc (o mesmo do
+// fabric1.21.11). Java 21. Pastas de jogo: run/1.21.11-neoforge*/ na raiz. Jar: build/libs/handyphone-<versão>-neoforge-1.21.11.jar.
+// -Pshots[=cam] roda o DevShots (cópia do 1.21.1; capturas n11*.png). prodServer/prodClient em prod.gradle.
+layout.buildDirectory = rootProject.layout.projectDirectory.dir("build/neoforge1.21.11")
+
+def commonDir = rootProject.file("common")
+
+base {
+	archivesName = "handyphone-neoforge"
+}
+version = "${project.version}+${project.neo12111_minecraft_version}"
+
+java {
+	toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+sourceSets {
+	main {
+		java.srcDir(new File(commonDir, "src/main/java"))
+		java.srcDir(new File(commonDir, "src/client/java"))
+		java.srcDir(rootProject.file("versions/1.21.11/mc/src/client/java"))
+		resources.srcDir(new File(commonDir, "src/main/resources"))
+		resources.srcDir(new File(commonDir, "src/client/resources"))
+		resources.srcDir(rootProject.file("versions/1.21.11/mc/src/client/resources"))
+	}
+}
+
+repositories {
+	exclusiveContent {
+		forRepository { maven { url = "https://api.modrinth.com/maven" } }
+		filter { includeGroup "maven.modrinth" }
+	}
+	exclusiveContent {
+		forRepository { maven { url = "https://maven.maxhenkel.de/repository/public" } }
+		filter { includeGroup "de.maxhenkel.voicechat" }
+	}
+	exclusiveContent {
+		forRepository { mavenCentral() }
+		filter {
+			includeGroup "xyz.jpenilla"
+			// Clipes de vídeo (1.6): Concentus (Opus, BSD) para o som.
+			includeGroup "io.github.jaredmdobson"
+		}
+	}
+}
+
+// -Pjoin: os clientes entram direto no servidor de teste NeoForge (127.0.0.1:25572, porta do run/1.21.11-neoforge-server/server.properties).
+def joinArgs = providers.gradleProperty("join").isPresent() ? ["--quickPlayMultiplayer", "127.0.0.1:25572"] : []
+
+neoForge {
+	version = project.neo12111_version
+
+	runs {
+		client {
+			client()
+			gameDirectory = rootProject.file("run/1.21.11-neoforge")
+			programArguments.addAll(joinArgs)
+			// -Pshots [-Pcall=<número>]: roteiro de capturas "dev" (DevShots, só no ambiente de desenvolvimento), sem o assistente de boas-vindas.
+			// -Pshots=cam: só a câmera, direto no mundo local "New World" (sem servidor; com -Pshaders confere o braço com shader).
+			if (providers.gradleProperty("shots").isPresent()) {
+				def shotsRole = providers.gradleProperty("shots").get() == "cam" ? "cam" : "dev"
+				if (shotsRole == "cam") {
+					programArguments.addAll(["--quickPlaySingleplayer", "New World"])
+				}
+				systemProperty "hpdev.shots", shotsRole
+				systemProperty "hpdev.call", providers.gradleProperty("call").getOrElse("")
+				systemProperty "handyphone.intro", "off"
+			}
+		}
+		// Segundo cliente ("Bia"), para ter com quem trocar mensagens: ./gradlew :neoforge1.21.11:runClient2
+		client2 {
+			client()
+			gameDirectory = rootProject.file("run/1.21.11-neoforge-client2")
+			programArguments.addAll("--username", "Bia")
+			programArguments.addAll(joinArgs)
+			// -Pshots: roteiro "bia" (segura o celular, depois atende a ligação que chegar).
+			if (providers.gradleProperty("shots").isPresent()) {
+				systemProperty "hpdev.shots", "bia"
+				systemProperty "handyphone.intro", "off"
+			}
+		}
+		server {
+			server()
+			gameDirectory = rootProject.file("run/1.21.11-neoforge-server")
+			programArgument "--nogui"
+		}
+	}
+
+	mods {
+		"handyphone" {
+			sourceSet(sourceSets.main)
+		}
+	}
+}
+
+dependencies {
+	// APIs opcionais que o common toca (VoiceLink, SquaremapLink); o mod em si não vai no jar.
+	compileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+	compileOnly "xyz.jpenilla:squaremap-api:${project.squaremap_api_version}"
+	// Som dos clipes de vídeo (1.6): Concentus (Opus, BSD), embutido no jar (jar-in-jar; quem grava e quem assiste precisa dele).
+	jarJar(implementation("io.github.jaredmdobson:concentus:${project.concentus_version}"))
+	// Na 1.21.11 o MDG não aceita mais o additionalRuntimeClasspath (o implementation acima já põe o Concentus no run).
+	// Só no ambiente de teste (não vão no jar): -Pvoice = Simple Voice Chat, -Pmap = squaremap, -Pshaders = Iris, nas versões NeoForge 1.21.11.
+	if (project.hasProperty("voice")) {
+		runtimeOnly "maven.modrinth:simple-voice-chat:${project.neo12111_voicechat_version}"
+	}
+	if (project.hasProperty("map")) {
+		runtimeOnly "maven.modrinth:squaremap:${project.neo12111_squaremap_version}"
+	}
+	// -Pshaders: Iris e Sodium do NeoForge 1.21.11 (o pacote de shader fica em run/1.21.11-neoforge/shaderpacks, ligado no
+	// run/1.21.11-neoforge/config/iris.properties; tecla K liga e desliga). O Iris só sobe com a camada de validação do Blaze3D desligada
+	// (enableB3DValidationLayer = false no run/1.21.11-neoforge/config/neoforge-client.toml; em produção ela já vem desligada).
+	if (project.hasProperty("shaders")) {
+		runtimeOnly "maven.modrinth:iris:${project.neo12111_iris_version}"
+		runtimeOnly "maven.modrinth:sodium:${project.neo12111_sodium_version}"
+	}
+}
+
+// O jar publicado no padrão handyphone-<versão do mod>-<loader>-<versão do Minecraft>.jar, em build/libs/ da raiz; a versão dentro do
+// mod (neoforge.mods.toml) é <versão>+1.21.11. A LICENSE vai junto, com o nome do fabric26.3 (LICENSE_handyphone).
+tasks.named("jar") {
+	archiveFileName = "handyphone-${rootProject.version}-neoforge-${project.neo12111_minecraft_version}.jar"
+	destinationDirectory = rootProject.layout.projectDirectory.dir("build/libs")
+	from(rootProject.file("LICENSE")) {
+		rename { "${it}_handyphone" }
+	}
+}
+
+// Variantes regionais dos idiomas (es_mx, de_at, fr_ca, pt_pt...), como no fabric26.3 e no fabric1.21.11: o Minecraft carrega só o inglês e o
+// idioma escolhido, então o build copia o idioma-base para as variantes em build/neoforge1.21.11/generated/langVariants. O arquivo próprio de uma
+// variante no repositório vence a cópia.
+def langVariants = [
+	"es_es": ["es_mx", "es_ar", "es_cl", "es_ec", "es_uy", "es_ve"],
+	"de_de": ["de_at", "de_ch"],
+	"fr_fr": ["fr_ca"],
+	"pt_br": ["pt_pt"]
+]
+def langVariantsDir = layout.buildDirectory.dir("generated/langVariants")
+def langSourceDir = new File(commonDir, "src/main/resources/assets/handyphone/lang")
+def langVariantsTask = tasks.register("langVariants", Sync) {
+	into(langVariantsDir.map { it.dir("assets/handyphone/lang") })
+	langVariants.each { base, targets ->
+		targets.each { target ->
+			if (!new File(langSourceDir, "${target}.json").exists()) {
+				from(langSourceDir) {
+					include "${base}.json"
+					rename { "${target}.json" }
+				}
+			}
+		}
+	}
+}
+tasks.named("processResources") {
+	dependsOn(langVariantsTask)
+	from(langVariantsDir)
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 21
+	it.options.encoding = "UTF-8"
+}
+
+processResources {
+	def props = [version: project.version, minecraft_version: project.neo12111_minecraft_version, neo_version: project.neo12111_version]
+	inputs.properties props
+	filesMatching("META-INF/neoforge.mods.toml") {
+		expand props
+	}
+}
+
+// prodServer / prodClient: o jar publicado num servidor e num cliente NeoForge instalados de verdade (ver o arquivo).
+apply from: "prod.gradle"
+
+// O servidor de teste não depende de arquivos feitos à mão: na primeira vez, EULA e server.properties (offline, porta 25572, RCON
+// 127.0.0.1:25582 senha handyphone-dev, sem whitelist, pacífico).
+def testServerDir = rootProject.file("run/1.21.11-neoforge-server")
+tasks.matching { it.name == "runServer" }.configureEach {
+	doFirst {
+		testServerDir.mkdirs()
+		new File(testServerDir, "eula.txt").text = "eula=true\n"
+		def props = new File(testServerDir, "server.properties")
+		if (!props.isFile()) {
+			props.text = "online-mode=false\nserver-port=25572\nserver-ip=127.0.0.1\nenable-rcon=true\nrcon.port=25582\nrcon.password=handyphone-dev\n" +
+				"white-list=false\nenforce-secure-profile=false\ndifficulty=peaceful\nspawn-protection=0\n"
+		}
+	}
+}
+
+// -Pshaders: o NeoForge de desenvolvimento liga a camada de validação do Blaze3D (ValidationGpuDevice) e o Iris quebra ao subir (espera o
+// GlDevice). Com -Pshaders o runClient a desliga no config do cliente (em produção ela já vem desligada); sem -Pshaders, liga de novo.
+def validationOff = project.hasProperty("shaders")
+["runClient", "runClient2"].each { name ->
+	def clientConfig = rootProject.file(name == "runClient" ? "run/1.21.11-neoforge/config/neoforge-client.toml" : "run/1.21.11-neoforge-client2/config/neoforge-client.toml")
+	tasks.matching { it.name == name }.configureEach {
+		doFirst {
+			clientConfig.parentFile.mkdirs()
+			def line = "enableB3DValidationLayer = ${!validationOff}"
+			if (clientConfig.isFile()) {
+				def text = clientConfig.text
+				clientConfig.text = text.contains("enableB3DValidationLayer") ? text.replaceAll(/enableB3DValidationLayer = \w+/, line) : line + "\n" + text
+			} else {
+				clientConfig.text = line + "\n"
+			}
+		}
+	}
+}

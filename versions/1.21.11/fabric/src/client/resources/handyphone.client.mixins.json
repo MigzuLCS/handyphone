@@ -1,8 +1,0 @@
-{
-	"required": true,
-	"package": "dev.migzu.handyphone.client.mixin",
-	"compatibilityLevel": "JAVA_21",
-	"client": ["AvatarRenderStateMixin", "AvatarRendererMixin", "CameraSelfieMixin", "ClipChannelMixin", "ClipSoundEngineMixin", "FieldOfViewMixin", "FirstPersonHandsMixin", "GameRendererMixin", "HudMixin", "HumanoidModelMixin", "MinecraftMixin", "MouseHandlerMixin", "PlayerItemInHandLayerMixin"],
-	"injectors": { "defaultRequire": 1 },
-	"overwrites": { "requireAnnotations": true }
-}

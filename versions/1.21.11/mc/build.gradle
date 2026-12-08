@@ -1,0 +1,62 @@
+plugins {
+	id 'java-library'
+	id 'net.neoforged.moddev' version "${moddev_version}"
+}
+
+// O cliente do celular que só usa o Minecraft 1.21.11 puro (docs/planos/neoforge-1.21.11.md): o cliente do fabric1.21.11 sem a Fabric API, como o
+// versions/1.21.1/mc. Compila sozinho contra o jogo sem carregador (ModDevGradle em modo NeoForm). O neoforge1.21.11 e o fabric1.21.11 compilam estas
+// fontes no próprio jar; a cola de cada carregador chega aqui pelo ClientPlatform e pelos métodos de HandyPhoneMc.
+layout.buildDirectory = rootProject.layout.projectDirectory.dir("build/mc1.21.11")
+
+def commonDir = rootProject.file("common")
+
+java {
+	toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+sourceSets {
+	main {
+		java.srcDir("src/client/java")
+		resources.srcDir("src/client/resources")
+		// O common entra junto (como em cada carregador): o cliente usa o PhoneOS e o protocolo.
+		java.srcDir(new File(commonDir, "src/main/java"))
+		java.srcDir(new File(commonDir, "src/client/java"))
+	}
+}
+
+repositories {
+	exclusiveContent {
+		forRepository { maven { url = "https://repo.spongepowered.org/repository/maven-public/" } }
+		filter { includeGroup "org.spongepowered" }
+	}
+	exclusiveContent {
+		forRepository { maven { url = "https://maven.maxhenkel.de/repository/public" } }
+		filter { includeGroup "de.maxhenkel.voicechat" }
+	}
+	exclusiveContent {
+		forRepository { mavenCentral() }
+		filter {
+			includeGroup "xyz.jpenilla"
+			// Clipes de vídeo (1.6): Concentus (Opus, BSD) para o som.
+			includeGroup "io.github.jaredmdobson"
+		}
+	}
+}
+
+neoForge {
+	neoFormVersion = project.neo12111_neoform_version
+}
+
+dependencies {
+	compileOnly "org.spongepowered:mixin:${project.mixin_version}"
+	compileOnly "io.github.llamalad7:mixinextras-common:${project.mixinextras_version}"
+	compileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+	compileOnly "xyz.jpenilla:squaremap-api:${project.squaremap_api_version}"
+	// Som dos clipes (1.6): quem leva este módulo embute o Concentus (o neoforge1.21.11 por jar-in-jar).
+	compileOnly "io.github.jaredmdobson:concentus:${project.concentus_version}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 21
+	it.options.encoding = "UTF-8"
+}

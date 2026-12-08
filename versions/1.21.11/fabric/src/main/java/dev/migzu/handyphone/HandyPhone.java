@@ -30,7 +30,7 @@ public class HandyPhone implements ModInitializer {
 	);
 
 	/**
-	 * O item aparece na aba criativa? O cliente troca isto (ver {@code HandyPhoneClient}): num servidor que não tem o item (o plugin Paper), pegar
+	 * O item aparece na aba criativa? O cliente troca isto (ver {@code HandyPhoneFabricClient}): num servidor que não tem o item (o plugin Paper), pegar
 	 * o item no criativo faz o servidor falhar ao ler o pacote ({@code set_creative_mode_slot}, id de item que ele não conhece) e o jogador cai.
 	 */
 	public static volatile BooleanSupplier creativeTabVisible = () -> true;

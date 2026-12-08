@@ -1,0 +1,181 @@
+// Teste do jar publicado fora do ambiente de desenvolvimento (como o prodServer/prodClient do Loom nos ports Fabric), pelo instalador oficial do
+// NeoForge: o servidor como um dono de servidor o instala, e o cliente montado como um launcher o monta (os JSON das versões que o instalador
+// grava, as bibliotecas do Minecraft baixadas da Mojang e os assets do ambiente de desenvolvimento). Os dois com o jar de build/libs/.
+//   ./gradlew :neoforge1.21.11:prodServer [-Pvoice] [-Pmap]                         (pasta run/1.21.11-neoforge-prod-server/, porta 25572)
+//   ./gradlew :neoforge1.21.11:prodClient [-Pvoice] [-Pjoin] [-Pnomod] [-Pshaders]  (pasta run/1.21.11-neoforge-prod/, "Prod"; -Pnomod = sem o HandyPhone)
+// O cliente roda com a camada de validação do Blaze3D desligada (o padrão de produção), então o Iris sobe sem mexer em nada.
+
+import groovy.json.JsonSlurper
+
+def neoVersion = project.neo12111_version
+def mcVersion = project.neo12111_minecraft_version
+def installerUrl = "https://maven.neoforged.net/releases/net/neoforged/neoforge/${neoVersion}/neoforge-${neoVersion}-installer.jar"
+def installerFile = layout.buildDirectory.file("prod/neoforge-${neoVersion}-installer.jar").get().asFile
+def serverDir = rootProject.file("run/1.21.11-neoforge-prod-server")
+def clientDir = rootProject.file("run/1.21.11-neoforge-prod")
+def modJar = tasks.named("jar").flatMap { it.archiveFile }
+def java21 = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+def joinProd = providers.gradleProperty("join").isPresent()
+def withVoice = project.hasProperty("voice")
+def withMap = project.hasProperty("map")
+def withShaders = project.hasProperty("shaders")
+def noMod = project.hasProperty("nomod")
+
+def osName = { ->
+	def os = System.getProperty("os.name").toLowerCase(Locale.ROOT)
+	os.contains("win") ? "windows" : (os.contains("mac") ? "osx" : "linux")
+}
+
+def download = { String url, File target ->
+	if (target.isFile()) {
+		return
+	}
+	target.parentFile.mkdirs()
+	def tmp = new File(target.path + ".part")
+	new URL(url).openStream().withCloseable { input -> java.nio.file.Files.copy(input, tmp.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+	java.nio.file.Files.move(tmp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+}
+
+def runInstaller = { String mode, File dir ->
+	download(installerUrl, installerFile)
+	def proc = new ProcessBuilder(java21.get().executablePath.asFile.path, "-jar", installerFile.path, mode, dir.path)
+		.directory(dir).redirectErrorStream(true).start()
+	proc.inputStream.eachLine { logger.info(it) }
+	if (proc.waitFor() != 0) {
+		throw new GradleException("NeoForge installer failed (${mode})")
+	}
+}
+
+// Os mods de teste do Modrinth (só o jar de cada um, como o jogador baixaria).
+def modrinthJar = { String notation ->
+	configurations.detachedConfiguration(dependencies.create(notation)).tap { transitive = false }.singleFile
+}
+
+def placeMods = { File dir, List<String> notations ->
+	def mods = new File(dir, "mods")
+	mods.mkdirs()
+	mods.listFiles()?.each { it.delete() }
+	if (!noMod) {
+		java.nio.file.Files.copy(modJar.get().asFile.toPath(), new File(mods, modJar.get().asFile.name).toPath())
+	}
+	notations.each { n ->
+		def jar = modrinthJar(n)
+		java.nio.file.Files.copy(jar.toPath(), new File(mods, jar.name).toPath())
+	}
+}
+
+tasks.register("prodServer", Exec) {
+	group = "handyphone"
+	description = "Servidor NeoForge 1.21.11 de produção (instalador oficial) com o jar publicado."
+	notCompatibleWithConfigurationCache("instala e monta a pasta do servidor na hora")
+	dependsOn("jar")
+	workingDir serverDir
+	standardInput = System.in
+	doFirst {
+		serverDir.mkdirs()
+		if (!new File(serverDir, "libraries/net/neoforged/neoforge/${neoVersion}").isDirectory()) {
+			runInstaller("--install-server", serverDir)
+		}
+		new File(serverDir, "eula.txt").text = "eula=true\n"
+		def props = new File(serverDir, "server.properties")
+		if (!props.isFile()) {
+			props.text = "online-mode=false\nserver-port=25572\nserver-ip=127.0.0.1\nenable-rcon=true\nrcon.port=25582\nrcon.password=handyphone-dev\n" +
+				"white-list=false\nenforce-secure-profile=false\ndifficulty=peaceful\nspawn-protection=0\n"
+		}
+		def mods = []
+		if (withVoice) mods << "maven.modrinth:simple-voice-chat:${project.neo12111_voicechat_version}"
+		if (withMap) mods << "maven.modrinth:squaremap:${project.neo12111_squaremap_version}"
+		placeMods(serverDir, mods)
+		def argsFile = "libraries/net/neoforged/neoforge/${neoVersion}/${osName() == 'windows' ? 'win' : 'unix'}_args.txt"
+		executable java21.get().executablePath.asFile.path
+		args "@user_jvm_args.txt", "@${argsFile}", "--nogui"
+	}
+}
+
+tasks.register("prodClient", Exec) {
+	group = "handyphone"
+	description = "Cliente NeoForge 1.21.11 de produção (instalador oficial, montado como um launcher) com o jar publicado."
+	notCompatibleWithConfigurationCache("instala e monta a pasta do cliente na hora")
+	dependsOn("jar", "downloadAssets")
+	workingDir clientDir
+	doFirst {
+		clientDir.mkdirs()
+		def neoId = "neoforge-${neoVersion}"
+		def neoJson = new File(clientDir, "versions/${neoId}/${neoId}.json")
+		if (!neoJson.isFile()) {
+			def profiles = new File(clientDir, "launcher_profiles.json")
+			if (!profiles.isFile()) {
+				profiles.text = '{"profiles":{}}'
+			}
+			runInstaller("--install-client", clientDir)
+		}
+		def slurper = new JsonSlurper()
+		def neo = slurper.parse(neoJson)
+		def vanilla = slurper.parse(new File(clientDir, "versions/${mcVersion}/${mcVersion}.json"))
+		def os = osName()
+		def allowed = { rules ->
+			if (!rules) return true
+			def ok = false
+			rules.each { r ->
+				def matches = (r.os == null || ((r.os.name == null || r.os.name == os) && (r.os.arch == null || r.os.arch == "x86" && System.getProperty("os.arch") == "x86")))
+				if (r.features == null && matches) ok = (r.action == "allow")
+			}
+			ok
+		}
+		def libDir = new File(clientDir, "libraries")
+		def seen = new LinkedHashSet<String>()
+		def classpath = []
+		[neo, vanilla].each { version ->
+			version.libraries.each { lib ->
+				if (!allowed(lib.rules)) return
+				def art = lib.downloads?.artifact
+				if (art == null) return
+				def parts = lib.name.split(":")
+				def key = parts[0] + ":" + parts[1] + (parts.length > 3 ? ":" + parts[3] : "")
+				if (!seen.add(key)) return
+				def file = new File(libDir, art.path)
+				if (art.url) download(art.url, file)
+				classpath << file.path
+			}
+		}
+		classpath << new File(clientDir, "versions/${mcVersion}/${mcVersion}.jar").path
+		def assets = new Properties()
+		layout.buildDirectory.file("moddev/minecraft_assets.properties").get().asFile.withInputStream { assets.load(it) }
+		def natives = new File(clientDir, "natives")
+		natives.mkdirs()
+		def sep = File.pathSeparator
+		def vars = [
+			natives_directory: natives.path, launcher_name: "handyphone-prod", launcher_version: "1", classpath: classpath.join(sep),
+			library_directory: libDir.path, classpath_separator: sep, version_name: neoId, auth_player_name: "Prod",
+			game_directory: clientDir.path, assets_root: assets.getProperty("assets_root"), assets_index_name: assets.getProperty("asset_index"),
+			auth_uuid: UUID.nameUUIDFromBytes("OfflinePlayer:Prod".getBytes("UTF-8")).toString().replace("-", ""), auth_access_token: "0",
+			clientid: "0", auth_xuid: "0", user_type: "legacy", version_type: "release"
+		]
+		def expand = { String s -> s.replaceAll(/\$\{(\w+)\}/) { all, k -> vars.containsKey(k) ? java.util.regex.Matcher.quoteReplacement(vars[k]) : all } }
+		def flatten = { list ->
+			def out = []
+			list.each { a ->
+				if (a instanceof String) {
+					out << expand(a)
+				} else if (allowed(a.rules)) {
+					(a.value instanceof List ? a.value : [a.value]).each { out << expand(it) }
+				}
+			}
+			out
+		}
+		def jvm = ["-Xmx4G"] + flatten(vanilla.arguments.jvm) + flatten(neo.arguments.jvm)
+		def game = flatten(vanilla.arguments.game) + flatten(neo.arguments.game)
+		if (joinProd) {
+			game += ["--quickPlayMultiplayer", "127.0.0.1:25572"]
+		}
+		def mods = []
+		if (withVoice) mods << "maven.modrinth:simple-voice-chat:${project.neo12111_voicechat_version}"
+		if (withShaders) {
+			mods << "maven.modrinth:iris:${project.neo12111_iris_version}"
+			mods << "maven.modrinth:sodium:${project.neo12111_sodium_version}"
+		}
+		placeMods(clientDir, mods)
+		executable java21.get().executablePath.asFile.path
+		args(jvm + [neo.mainClass] + game)
+	}
+}

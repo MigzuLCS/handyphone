@@ -3,10 +3,11 @@ plugins {
 	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
 }
 
-// O port Fabric para o Minecraft 1.21.11 (medição e mudanças: docs/planos/1.21.11-medicao.md). As fontes são uma CÓPIA das do fabric26.3
-// (main, client, gametest), adaptadas: a 1.21.11 já desenha por SubmitNodeCollector e tem o HUD, os avatares e o Identifier da linha 26.x, mas usa
-// GLFW (não SDL) e o pacote com.mojang.blaze3d (não renderpearl). Toda correção no fabric26.3 tem de ser repetida aqui (decisão do Migzu, 2026-12-07:
-// cópia, sem separar um versions/1.21.11/mc por enquanto). O common/ entra no jar como no fabric26.3 (main <- common/src/main, client <- common/src/client).
+// O port Fabric para o Minecraft 1.21.11 (medição e mudanças: docs/planos/1.21.11-medicao.md e fabric-1.21.11.md). As fontes vieram de uma CÓPIA das do
+// fabric26.3 (main, client, gametest), adaptadas: a 1.21.11 já desenha por SubmitNodeCollector e tem o HUD, os avatares e o Identifier da linha 26.x,
+// mas usa GLFW (não SDL) e o pacote com.mojang.blaze3d (não renderpearl). Desde 2026-12-08 o cliente do celular mora no versions/1.21.11/mc (o mesmo
+// do neoforge1.21.11) e aqui fica só a cola Fabric (dev.migzu.handyphone.fabric.client). Toda correção no cliente do fabric26.3 tem de ser repetida no
+// versions/1.21.11/mc. O common/ entra no jar como no fabric26.3 (main <- common/src/main, client <- common/src/client + versions/1.21.11/mc).
 // Nomes da Mojang no código; o remapJar passa tudo para intermediary, inclusive as anotações dos mixins (sem refmap). Roda em Java 21 (o Gradle acha o
 // JDK 21 em ~/.jdks). Pastas de jogo: run/1.21.11-fabric/ (cliente "Dev"), run/1.21.11-fabric-client2/ ("Bia"), run/1.21.11-fabric-server/ (porta 25571,
 // RCON 127.0.0.1:25581 senha handyphone-dev). Jar: build/libs/handyphone-<versão>-fabric-1.21.11.jar (o remapJar; o -dev.jar, em
@@ -83,9 +84,12 @@ sourceSets {
 		java.srcDir(new File(commonDir, "src/main/java"))
 		resources.srcDir(new File(commonDir, "src/main/resources"))
 	}
+	// O cliente do celular vem do versions/1.21.11/mc (o mesmo do neoforge1.21.11, sem nada do carregador); aqui só a cola Fabric.
 	client {
 		java.srcDir(new File(commonDir, "src/client/java"))
+		java.srcDir(rootProject.file("versions/1.21.11/mc/src/client/java"))
 		resources.srcDir(new File(commonDir, "src/client/resources"))
+		resources.srcDir(rootProject.file("versions/1.21.11/mc/src/client/resources"))
 	}
 }
 
