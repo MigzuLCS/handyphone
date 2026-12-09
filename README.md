@@ -5,6 +5,9 @@ texting, group chats, photos and video clips, maps with directions and voice cal
 
 **Download:** [CurseForge](https://www.curseforge.com/minecraft/mc-mods/handyphone) (Modrinth: [modrinth.com/mod/handyphone](https://modrinth.com/mod/handyphone), under review). **Server guide:** [wiki](../../wiki). **Bugs and ideas:** open an [issue](../../issues).
 
+**Official downloads only:** HandyPhone is published only on [CurseForge](https://www.curseforge.com/minecraft/mc-mods/handyphone) (and Modrinth, once it's approved).
+Builds from anywhere else, including forks or other sites, are not official, are not supported and may not be safe to install.
+
 ## Features
 - **Messages and groups:** every player gets a phone number; text anyone on the server, create group chats, save contacts, get notifications,
   and receive messages sent while you were offline.
