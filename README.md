@@ -3,7 +3,7 @@
 **Migzu's HandyPhone is a Minecraft mod (Fabric 26.3, 1.21.11, 1.21.1 and 1.20.1, NeoForge 1.21.11 and 1.21.1, and Forge 1.20.1) that adds a working smartphone to multiplayer servers:**
 texting, group chats, photos and video clips, maps with directions and voice calls (as a Simple Voice Chat addon). Press **Z** and the phone comes out in your hand.
 
-**Download:** [CurseForge](https://www.curseforge.com/minecraft/mc-mods/handyphone) (Modrinth: [modrinth.com/mod/handyphone](https://modrinth.com/mod/handyphone), under review). **Server guide:** [wiki](../../wiki). **Bugs and ideas:** open an [issue](../../issues).
+**Download:** [CurseForge](https://www.curseforge.com/minecraft/mc-mods/handyphone) (Modrinth: coming soon, still under review). **Server guide:** [wiki](../../wiki). **Bugs and ideas:** open an [issue](../../issues).
 
 **Official downloads only:** HandyPhone is published only on [CurseForge](https://www.curseforge.com/minecraft/mc-mods/handyphone) (and Modrinth, once it's approved).
 Builds from anywhere else, including forks or other sites, are not official, are not supported and may not be safe to install.
