@@ -28,7 +28,50 @@ import net.minecraft.util.RandomSource;
  */
 public final class ClipAudioOut implements ClipAudio {
 	public static final ClipAudioOut INSTANCE = new ClipAudioOut();
+	/** Mensagens de voz (1.7): o mesmo caminho do som dos clipes, numa saída própria (o PhoneOS já entrega o PCM decodificado). */
+	public static final ClipAudioOut VOICE = new ClipAudioOut();
+	public static final dev.migzu.handyphone.client.os.VoiceAudio VOICE_AUDIO = new dev.migzu.handyphone.client.os.VoiceAudio() {
+		@Override
+		public void play(short[] mono) {
+			short[] stereo = new short[mono.length * 2];
+			for (int i = 0; i < mono.length; i++) {
+				stereo[2 * i] = mono[i];
+				stereo[2 * i + 1] = mono[i];
+			}
+			VOICE.playPcm(stereo);
+		}
+
+		@Override
+		public void stop() {
+			VOICE.stop();
+		}
+
+		@Override
+		public long positionMs() {
+			return VOICE.positionMs();
+		}
+	};
+	/** Toques deste computador (1.7): outra saída, para não cortar uma mensagem de voz nem o som de um clipe. */
+	public static final ClipAudioOut TONE = new ClipAudioOut();
+	public static final dev.migzu.handyphone.client.os.ToneAudio TONE_AUDIO = new dev.migzu.handyphone.client.os.ToneAudio() {
+		@Override
+		public void play(dev.migzu.handyphone.client.os.LocalTones.Pcm pcm, boolean loop) {
+			TONE.playPcm(pcm.samples(), new AudioFormat(pcm.rate(), 16, pcm.channels(), true, false), loop, PhoneSounds.volume());
+		}
+
+		@Override
+		public void stop() {
+			TONE.stop();
+		}
+
+		@Override
+		public boolean playing() {
+			return TONE.current != null;
+		}
+	};
 	private static final AudioFormat FORMAT = new AudioFormat(48_000, 16, 2, true, false);
+	/** Volume geral de mídia do celular (1.7: clipes, mensagens de voz e música), 0 a 1; os toques seguem o volume do celular. */
+	public static volatile float mediaVolume = 0.7f;
 
 	private volatile Playing current;
 	/** O pedido de tocar mais recente (o som é decodificado fora da thread do jogo; um pedido mais novo ou parar descarta o anterior). */
@@ -54,15 +97,23 @@ public final class ClipAudioOut implements ClipAudio {
 		final int fromFrame;
 		volatile Channel channel;
 		volatile long startNanos;
+		final AudioFormat format;
+		final boolean loop;
 
 		Playing(short[] pcm, long fromMs) {
+			this(pcm, fromMs, FORMAT, false, mediaVolume);
+		}
+
+		Playing(short[] pcm, long fromMs, AudioFormat format, boolean loop, float volume) {
 			super(new ResourceLocation(HandyPhoneCore.MOD_ID, "clip.audio"), SoundSource.MASTER, RandomSource.create());
 			this.pcm = pcm;
+			this.format = format;
+			this.loop = loop;
 			this.fromMs = fromMs;
 			this.fromFrame = (int) Math.min(pcm.length / 2, fromMs * 48);
 			this.relative = true;
 			this.attenuation = SoundInstance.Attenuation.NONE;
-			this.volume = PhoneSounds.volume();
+			this.volume = volume;
 		}
 
 		/**
@@ -71,41 +122,50 @@ public final class ClipAudioOut implements ClipAudio {
 		 * NeoForge este método substitui o {@code SoundInstance.getStream} (mesma assinatura); um Fabric 1.21.1 chama {@link #getAudioStream}.
 		 */
 		public CompletableFuture<AudioStream> getStream(SoundBufferLibrary soundBuffers, Sound sound, boolean looping) {
-			return CompletableFuture.completedFuture(new Stream(pcm, fromFrame));
+			return CompletableFuture.completedFuture(new Stream(pcm, fromFrame, format, loop));
 		}
 
 		/** O mesmo, com a assinatura do Fabric API 1.21.1 ({@code FabricSoundInstance.getAudioStream}). */
 		public CompletableFuture<AudioStream> getAudioStream(SoundBufferLibrary loader, ResourceLocation id, boolean repeat) {
-			return CompletableFuture.completedFuture(new Stream(pcm, fromFrame));
+			return CompletableFuture.completedFuture(new Stream(pcm, fromFrame, format, loop));
 		}
 	}
 
 	/** O PCM (16 bits, estéreo, little-endian) entregue em pedaços; {@code null} no fim. */
 	private static final class Stream implements AudioStream {
 		private final short[] pcm;
+		private final AudioFormat format;
+		private final int channels;
+		private final boolean loop;
 		private int frame;
 
-		Stream(short[] pcm, int fromFrame) {
+		Stream(short[] pcm, int fromFrame, AudioFormat format, boolean loop) {
 			this.pcm = pcm;
 			this.frame = fromFrame;
+			this.format = format;
+			this.channels = Math.max(1, format.getChannels());
+			this.loop = loop;
 		}
 
 		@Override
 		public AudioFormat getFormat() {
-			return FORMAT;
+			return format;
 		}
 
 		@Override
 		public ByteBuffer read(int size) {
-			int total = pcm.length / 2;
+			int total = pcm.length / channels;
 			if (frame >= total) {
-				return null;
+				// Em laço (o toque de uma ligação), recomeça do início até alguém parar o som.
+				if (!loop || total == 0) {
+					return null;
+				}
+				frame = 0;
 			}
-			int frames = Math.max(1, Math.min(total - frame, size / 4));
-			ByteBuffer out = ByteBuffer.allocateDirect(frames * 4).order(ByteOrder.LITTLE_ENDIAN);
-			for (int i = 0; i < frames; i++) {
-				out.putShort(pcm[2 * (frame + i)]);
-				out.putShort(pcm[2 * (frame + i) + 1]);
+			int frames = Math.max(1, Math.min(total - frame, size / (2 * channels)));
+			ByteBuffer out = ByteBuffer.allocateDirect(frames * 2 * channels).order(ByteOrder.LITTLE_ENDIAN);
+			for (int i = frame * channels; i < (frame + frames) * channels; i++) {
+				out.putShort(pcm[i]);
 			}
 			frame += frames;
 			out.flip();
@@ -146,6 +206,26 @@ public final class ClipAudioOut implements ClipAudio {
 		});
 	}
 
+	/** Toca PCM estéreo já pronto, desde o começo (mensagens de voz). */
+	private void playPcm(short[] pcm) {
+		playPcm(pcm, FORMAT, false, mediaVolume);
+	}
+
+	/** Toca PCM já pronto, no formato dado, desde o começo; {@code loop} = recomeça no fim até parar (toques). */
+	private void playPcm(short[] pcm, AudioFormat format, boolean loop, float volume) {
+		stop();
+		Object me = new Object();
+		request = me;
+		Playing playing = new Playing(pcm, 0, format, loop, volume);
+		Minecraft mc = Minecraft.getInstance();
+		mc.execute(() -> {
+			if (request == me) {
+				current = playing;
+				mc.getSoundManager().play(playing);
+			}
+		});
+	}
+
 	@Override
 	public void stop() {
 		request = null;
@@ -175,9 +255,11 @@ public final class ClipAudioOut implements ClipAudio {
 
 	/** Gancho: um canal começou a tocar (thread de som). */
 	public static void onChannelPlay(Channel channel) {
-		Playing playing = INSTANCE.current;
-		if (playing != null && playing.channel == channel && playing.startNanos == 0) {
-			playing.startNanos = System.nanoTime();
+		for (ClipAudioOut out : new ClipAudioOut[] {INSTANCE, VOICE, TONE}) {
+			Playing playing = out.current;
+			if (playing != null && playing.channel == channel && playing.startNanos == 0) {
+				playing.startNanos = System.nanoTime();
+			}
 		}
 	}
 
@@ -199,5 +281,25 @@ public final class ClipAudioOut implements ClipAudio {
 		decoded = java.util.Arrays.copyOfRange(all, skip, written);
 		decodedFor = clip;
 		return decoded;
+	}
+
+	/** Decodifica um toque OGG deste computador (1.7) com o decodificador do jogo (no 1.20.1, o {@code OggAudioStream}, PCM de 16 bits). */
+	public static dev.migzu.handyphone.client.os.LocalTones.Pcm decodeOgg(java.io.InputStream in, int maxSamples) throws Exception {
+		try (com.mojang.blaze3d.audio.OggAudioStream stream = new com.mojang.blaze3d.audio.OggAudioStream(in)) {
+			int channels = stream.getFormat().getChannels();
+			int rate = Math.round(stream.getFormat().getSampleRate());
+			it.unimi.dsi.fastutil.shorts.ShortArrayList out = new it.unimi.dsi.fastutil.shorts.ShortArrayList();
+			while (out.size() < maxSamples) {
+				ByteBuffer chunk = stream.read(64 * 1024);
+				if (chunk == null || !chunk.hasRemaining()) {
+					break;
+				}
+				java.nio.ShortBuffer pcm = chunk.order(ByteOrder.nativeOrder()).asShortBuffer();
+				while (pcm.hasRemaining() && out.size() < maxSamples) {
+					out.add(pcm.get());
+				}
+			}
+			return new dev.migzu.handyphone.client.os.LocalTones.Pcm(out.toShortArray(), channels, rate);
+		}
 	}
 }

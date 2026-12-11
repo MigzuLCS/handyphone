@@ -18,7 +18,14 @@ public final class ClipVoicePlugin {
 		if (net.fabricmc.loader.api.FabricLoader.getInstance().getEnvironmentType() != net.fabricmc.api.EnvType.CLIENT) {
 			return;
 		}
-		registration.registerEvent(ClientSoundEvent.class, event -> ClipVoice.onMicrophone(event.getRawAudio()));
+		registration.registerEvent(ClientSoundEvent.class, event -> {
+			short[] pcm = event.getRawAudio();
+			ClipVoice.onMicrophone(pcm);
+			// Mensagens de voz (1.7): grava e, no modo privado, cancela o quadro.
+			dev.migzu.handyphone.client.voice.VoiceMicLink.onMicrophone(event, pcm);
+		});
+		registration.registerEvent(de.maxhenkel.voicechat.api.events.ClientVoicechatConnectionEvent.class,
+			dev.migzu.handyphone.client.voice.VoiceMicLink::onConnection);
 		registration.registerEvent(ClientReceiveSoundEvent.EntitySound.class,
 			event -> ClipVoice.onEntity(event.getId(), event.getEntityId(), event.getRawAudio(), event.getDistance()));
 		registration.registerEvent(ClientReceiveSoundEvent.LocationalSound.class, event -> {

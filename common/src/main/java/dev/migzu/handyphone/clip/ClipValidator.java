@@ -173,7 +173,7 @@ public final class ClipValidator {
 	// ------------------------------------------------------------------ Opus
 
 	/** Amostras (a 48 kHz) de um pacote Opus, lidas do TOC (RFC 6716, 3.1); recusa o que o padrão não permite. */
-	static int opusSamples(byte[] b, int at, int size, int channels, int index) throws ClipException {
+	public static int opusSamples(byte[] b, int at, int size, int channels, int index) throws ClipException {
 		int toc = b[at] & 0xFF;
 		int config = toc >> 3;
 		if (channels == 1 && (toc & 4) != 0) {

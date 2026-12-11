@@ -52,6 +52,12 @@ final class FlatTheme extends Theme {
 
 
 	@Override
+	float[] pageDotsBox(PhoneOS os) {
+		int pages = os.homePages();
+		return new float[] {SX + SW / 2f - pages * 3.5f - 4, DOCK_Y - 19, pages * 7 + 8, 11};
+	}
+
+	@Override
 	String id() {
 		return "flat";
 	}
@@ -262,6 +268,10 @@ final class FlatTheme extends Theme {
 			float bh = 1.8f + i * 1.7f;
 			g.fill(new Rectangle2D.Float(sx + i * 2.6f, base - bh, 1.6f, bh));
 		}
+		// Vibrar ou silencioso (1.7), como num celular de verdade: só aparece fora do modo Som.
+		if (os.soundMode() != PhoneSettings.MODE_SOUND) {
+			Ui.soundModeIcon(g, os.soundMode(), sx - 7f, SY + STATUS_H / 2f, 0.85f, c);
+		}
 	}
 
 	private void drawLock(Graphics2D g, PhoneOS os, float u) {
@@ -290,6 +300,12 @@ final class FlatTheme extends Theme {
 		return Character.toUpperCase(s.charAt(0)) + s.substring(1);
 	}
 
+	@Override
+	float[] clockBox(PhoneOS os) {
+		float hy = SY + STATUS_H + 44;
+		return new float[] {SX + 8, hy - 34, SW - 16, 54};
+	}
+
 	private void drawHome(Graphics2D g, PhoneOS os, float u) {
 		Composite old = g.getComposite();
 
@@ -304,11 +320,18 @@ final class FlatTheme extends Theme {
 		Ui.text(g, time, hx, hy);
 		float tw = Ui.textWidth(g, time);
 		float sunX = hx + tw + 16, sunY = hy - 13;
-		g.setStroke(new BasicStroke(1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-		g.draw(new Ellipse2D.Float(sunX - 4.5f, sunY - 4.5f, 9, 9));
-		for (int i = 0; i < 8; i++) {
-			double ang = i * Math.PI / 4;
-			g.draw(new Line2D.Double(sunX + Math.cos(ang) * 7, sunY + Math.sin(ang) * 7, sunX + Math.cos(ang) * 9.4, sunY + Math.sin(ang) * 9.4));
+		// O tempo do jogo onde o jogador está (1.7); sem o clima do servidor, ou com sol, o sol em traço de sempre.
+		int kind = WeatherApp.currentIcon(os);
+		if (kind < 0 || kind == WeatherApp.SUN) {
+			g.setStroke(new BasicStroke(1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+			g.draw(new Ellipse2D.Float(sunX - 4.5f, sunY - 4.5f, 9, 9));
+			for (int i = 0; i < 8; i++) {
+				double ang = i * Math.PI / 4;
+				g.draw(new Line2D.Double(sunX + Math.cos(ang) * 7, sunY + Math.sin(ang) * 7, sunX + Math.cos(ang) * 9.4, sunY + Math.sin(ang) * 9.4));
+			}
+		} else {
+			WeatherApp.icon(g, kind, sunX, sunY, 22f, true);
+			g.setColor(Color.WHITE);
 		}
 		g.setFont(font(Font.PLAIN, 8.6f));
 		Ui.text(g, capitalized(now.format(Lang.format("handyphone.format.date.mid"))), hx + 1.5f, hy + 14);
@@ -316,9 +339,10 @@ final class FlatTheme extends Theme {
 		// Indicador de páginas.
 		float dockIn = stagger(u, 0.25f);
 		g.setComposite(AlphaComposite.SrcOver.derive(clamp01(dockIn)));
-		for (int i = 0; i < 3; i++) {
-			g.setColor(i == 0 ? Color.WHITE : new Color(255, 255, 255, 110));
-			g.fill(new Ellipse2D.Float(SX + SW / 2f - 8.5f + i * 7, DOCK_Y - 15, 3, 3));
+		int pages = os.homePages();
+		for (int i = 0; pages > 1 && i < pages; i++) {
+			g.setColor(i == os.homePage ? Color.WHITE : new Color(255, 255, 255, 110));
+			g.fill(new Ellipse2D.Float(SX + SW / 2f - pages * 3.5f + 2 + i * 7, DOCK_Y - 15, 3, 3));
 		}
 
 		for (int i = 0; i < os.apps.size(); i++) {

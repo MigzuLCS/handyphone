@@ -82,6 +82,7 @@ abstract class AppContent {
 			Hit hit = hits.get(i);
 			if (x >= hit.x && x <= hit.x + hit.w && y >= hit.y && y <= hit.y + hit.h) {
 				pressed = hit.key;
+				pressStarted(hit.key, x, y);
 				return;
 			}
 		}
@@ -182,6 +183,10 @@ abstract class AppContent {
 
 	/** O dedo andou com o botão apertado (arrastar). */
 	void pointerMoved(PhoneOS os, float x, float y) {
+	}
+
+	/** O dedo apertou uma área (antes de soltar: para "segurar para gravar"). */
+	void pressStarted(String key, float x, float y) {
 	}
 
 	/** O toque terminou (soltou, dentro ou fora da área). */

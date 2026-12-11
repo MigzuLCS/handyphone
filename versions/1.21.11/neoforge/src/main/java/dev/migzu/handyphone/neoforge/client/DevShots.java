@@ -50,6 +50,10 @@ final class DevShots {
 		STEPS.clear();
 		if (role.equals("bia")) {
 			bia();
+		} else if (role.equals("biaact")) {
+			biaActivities();
+		} else if (role.equals("act")) {
+			devActivities();
 		} else if (role.equals("cam")) {
 			cam();
 		} else {
@@ -66,6 +70,51 @@ final class DevShots {
 		// Segura o celular por um minuto (o Dev a fotografa de fora), depois guarda e espera a ligação.
 		step(1200, mc -> ctrl.putAway());
 		step(1, mc -> HandyPhoneCore.LOGGER.info("[hpdev] bia waiting for a call"));
+	}
+
+	/** 1.7 ({@code -Pshots=act}): com "O que faço", a Bia passa pela Câmera, Mensagens, Mapa e scroll.in, 15 s em cada (o Dev fotografa). */
+	private static void biaActivities() {
+		PhoneController ctrl = PhoneController.INSTANCE;
+		PhoneOS os = ctrl.os;
+		step(80, mc -> {
+			mc.options.pauseOnLostFocus = false;
+			synchronized (os) {
+				os.setOthersView(dev.migzu.handyphone.client.os.PhoneSettings.VIEW_ACTIVITY);
+			}
+		});
+		step(5, mc -> ctrl.open(false));
+		for (String app : new String[] {"camera", "messages", "map", "feed", "camera", "messages", "map", "feed", "camera", "messages", "map", "feed"}) {
+			step(300, mc -> {
+				HandyPhoneCore.LOGGER.info("[hpdev] bia opens {}", app);
+				tapApp(os, app);
+			});
+			step(300, mc -> back(os));
+		}
+		step(40, mc -> ctrl.putAway());
+	}
+
+	/** O Dev atrás e acima da Bia, olhando por cima do ombro dela; uma captura a cada 3 s. */
+	private static void devActivities() {
+		step(100, mc -> {
+			mc.options.pauseOnLostFocus = false;
+			mc.player.connection.sendCommand("time set noon");
+			mc.player.connection.sendCommand("weather clear");
+			mc.player.connection.sendCommand("fill ~-8 ~ ~-8 ~8 ~5 ~8 air");
+			mc.player.connection.sendCommand("fill ~-8 ~-1 ~-8 ~8 ~-1 ~8 grass_block");
+			mc.player.connection.sendCommand("gamemode creative");
+		});
+		// A Bia um bloco e meio à frente, de costas para o Dev, um pouco para a esquerda; o Dev sobe meio bloco e olha para baixo.
+		step(20, mc -> mc.player.connection.sendCommand("execute at @s rotated ~ 0 positioned ^-0.5 ^ ^1.2 run tp Bia ~ ~ ~ ~ 30"));
+		step(10, mc -> {
+			mc.player.getAbilities().flying = true;
+			mc.player.setPos(mc.player.getX(), mc.player.getY() + 0.6, mc.player.getZ());
+			mc.player.setXRot(55f);
+		});
+		for (int i = 0; i < 200; i++) {
+			int n = i;
+			step(60, mc -> shot(mc, String.format("n11a_%03d", n)));
+		}
+		step(1, mc -> HandyPhoneCore.LOGGER.info("[hpdev] act done"));
 	}
 
 	/** Só a câmera, num mundo local (sem servidor): para conferir o celular e o braço com shader ({@code -Pshots=cam}). */

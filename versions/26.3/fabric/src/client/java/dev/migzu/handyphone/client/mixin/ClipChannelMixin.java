@@ -15,6 +15,7 @@ public abstract class ClipChannelMixin {
 	private void handyphone$started(CallbackInfo ci) {
 		ClipSounds.onStarted((Channel) (Object) this);
 		dev.migzu.handyphone.client.clip.ClipAudioOut.onChannelPlay((Channel) (Object) this);
+		dev.migzu.handyphone.client.clip.MusicAudioOut.onChannelPlay((Channel) (Object) this);
 	}
 
 	@Inject(method = {"stop", "destroy"}, at = @At("HEAD"))

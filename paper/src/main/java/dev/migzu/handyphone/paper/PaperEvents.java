@@ -7,6 +7,7 @@ import dev.migzu.handyphone.net.PhonePayloads;
 import dev.migzu.handyphone.server.PhoneService;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -39,6 +40,9 @@ final class PaperEvents implements Listener {
 	private final Set<UUID> joined = new HashSet<>();
 	/** Quem já tem um {@code onJoin} marcado para o próximo tick, com a conexão (a instância do jogador) para a qual foi marcado. */
 	private final Map<UUID, Player> pending = new HashMap<>();
+	/** Quem tem o celular mas ainda não fez login no AuthMe (1.7.0): o {@code onJoin} espera o login. */
+	private final Map<UUID, Player> waitingLogin = new HashMap<>();
+	private int ticks;
 
 	PaperEvents(HandyPhonePlugin plugin) {
 		this.plugin = plugin;
@@ -53,6 +57,14 @@ final class PaperEvents implements Listener {
 	@EventHandler
 	public void onTick(ServerTickEndEvent event) {
 		PhoneService.onServerTick();
+		if (!waitingLogin.isEmpty() && ++ticks % 10 == 0) {
+			for (Player player : List.copyOf(waitingLogin.values())) {
+				if (AuthGate.ok(player)) {
+					waitingLogin.remove(player.getUniqueId());
+					scheduleJoin(player);
+				}
+			}
+		}
 	}
 
 	@EventHandler
@@ -106,6 +118,10 @@ final class PaperEvents implements Listener {
 		if (joined.contains(uuid) || pending.get(uuid) == player) {
 			return;
 		}
+		if (!AuthGate.ok(player)) {
+			waitingLogin.put(uuid, player);
+			return;
+		}
 		pending.put(uuid, player);
 		Bukkit.getScheduler().runTask(plugin, () -> {
 			// Saiu e voltou logo (mesmo UUID, outra conexão) antes deste tick: o marcador da conexão nova é o que vale.
@@ -130,6 +146,7 @@ final class PaperEvents implements Listener {
 		UUID uuid = event.getPlayer().getUniqueId();
 		joined.remove(uuid);
 		pending.remove(uuid);
+		waitingLogin.remove(uuid);
 		PhoneService.onDisconnect(uuid);
 		plugin.platform().forget(uuid);
 	}
@@ -148,5 +165,7 @@ final class PaperEvents implements Listener {
 	void clear() {
 		joined.clear();
 		pending.clear();
+		waitingLogin.clear();
+		AuthGate.reset();
 	}
 }

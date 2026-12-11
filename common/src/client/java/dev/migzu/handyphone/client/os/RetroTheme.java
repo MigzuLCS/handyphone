@@ -51,6 +51,18 @@ final class RetroTheme extends Theme {
 
 
 	@Override
+	int pageGrid() {
+		return 4;
+	}
+
+	@Override
+	float[] pageDotsBox(PhoneOS os) {
+		int pages = os.homePages();
+		float dotsX = SX + SIDE_W + (SW - SIDE_W) / 2f;
+		return new float[] {dotsX - pages * 3.5f - 4, BAR_Y - 15, pages * 7 + 8, 12};
+	}
+
+	@Override
 	String id() {
 		return "retro";
 	}
@@ -321,6 +333,9 @@ final class RetroTheme extends Theme {
 		for (int i = 0; i < 4; i++) {
 			g.fill(new Rectangle2D.Float(bx + 1.6f + i * 4.2f, by + 1.6f, 3.3f, bh - 3.2f));
 		}
+		if (os.soundMode() != PhoneSettings.MODE_SOUND) {
+			Ui.soundModeIcon(g, os.soundMode(), bx - 8f, SY + STATUS_H / 2f, 0.9f, Color.WHITE);
+		}
 	}
 
 	private void drawLock(Graphics2D g, PhoneOS os, float u) {
@@ -366,14 +381,21 @@ final class RetroTheme extends Theme {
 		// Indicador de páginas.
 		g.setComposite(AlphaComposite.SrcOver.derive(clamp01(cardIn)));
 		float dotsX = SX + SIDE_W + (SW - SIDE_W) / 2f;
-		for (int i = 0; i < 3; i++) {
-			g.setColor(i == 0 ? new Color(255, 255, 255, 235) : new Color(90, 40, 0, 150));
-			g.fill(new Rectangle2D.Float(dotsX - 9 + i * 7, BAR_Y - 11, 4, 4));
+		int pages = os.homePages();
+		for (int i = 0; pages > 1 && i < pages; i++) {
+			g.setColor(i == os.homePage ? new Color(255, 255, 255, 235) : new Color(90, 40, 0, 150));
+			g.fill(new Rectangle2D.Float(dotsX - pages * 3.5f + 1.5f + i * 7, BAR_Y - 11, 4, 4));
 		}
 		g.setComposite(old);
 
 		drawSidebar(g, os, sideIn);
 		drawBottomBar(g, os, barIn);
+	}
+
+	@Override
+	float[] clockBox(PhoneOS os) {
+		// O cartão sem a fileira de contadores de baixo.
+		return new float[] {SX + SIDE_W + 9, SY + STATUS_H + 10, SW - SIDE_W - 17, 70};
 	}
 
 	private void drawWidget(Graphics2D g, PhoneOS os, float in) {
@@ -407,6 +429,11 @@ final class RetroTheme extends Theme {
 		Ui.text(g, Lang.t("handyphone.time.now"), x + 6.6f, y + 12.4f);
 		g.setColor(Color.WHITE);
 		Ui.text(g, Lang.t("handyphone.time.now"), x + 6, y + 11.8f);
+		// O tempo do jogo onde o jogador está, no canto do cabeçalho (1.7).
+		int kind = WeatherApp.currentIcon(os);
+		if (kind >= 0) {
+			WeatherApp.icon(g, kind, x + w - 12, y + head / 2f, 16f, true);
+		}
 
 		LocalDateTime now = LocalDateTime.now();
 		g.setColor(INK);

@@ -24,6 +24,8 @@ import net.minecraft.resources.ResourceLocation;
 public final class HandyPhoneMc {
 	/** A tecla do celular (Z), na categoria do mod em Controles. */
 	public static final KeyMapping EXPAND_KEY = new KeyMapping("key.handyphone.expand", InputConstants.KEY_Z, "key.category.handyphone.main");
+	/** Troca o modo do celular (1.7); sem tecla padrão. */
+	public static final KeyMapping SOUND_MODE_KEY = new KeyMapping("key.handyphone.sound_mode", InputConstants.UNKNOWN.getValue(), "key.category.handyphone.main");
 
 	private static ClientPlatform platform;
 
@@ -92,6 +94,16 @@ public final class HandyPhoneMc {
 		// Sem tela aberta, a tecla puxa o celular para a mão (câmera livre, roda no destaque) ou, já na mão, o guarda.
 		// Expandido, a tecla chega à tela de entrada (PhoneInputScreen), que volta o celular para a mão.
 		PhoneController.INSTANCE.handTick(mc);
+		// Modo do celular (1.7): Som -> Vibrar -> Silencioso, sem tecla padrão (o jogador escolhe em Controles); avisa na barra de ação.
+		while (SOUND_MODE_KEY.consumeClick()) {
+			int mode;
+			synchronized (PhoneController.INSTANCE.os) {
+				mode = PhoneController.INSTANCE.os.cycleSoundMode();
+			}
+			if (mc.player != null) {
+				mc.player.displayClientMessage(net.minecraft.network.chat.Component.translatable("handyphone.hud.sound_mode", net.minecraft.network.chat.Component.translatable("handyphone.sound_mode." + new String[] {"sound", "vibrate", "silent"}[mode])), true);
+			}
+		}
 		while (EXPAND_KEY.consumeClick()) {
 			if (PhoneController.INSTANCE.isInUse()) {
 				PhoneController.INSTANCE.putAway();

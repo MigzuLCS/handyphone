@@ -21,6 +21,7 @@ public abstract class ClipSoundEngineMixin {
 	private static void handyphone$recordPlay(float pitch, float volume, SoundInstance instance, float range, boolean looping, boolean manualLoop,
 		Vec3 position, Channel channel, CallbackInfo ci) {
 		dev.migzu.handyphone.client.clip.ClipAudioOut.onChannel(instance, channel);
+		dev.migzu.handyphone.client.clip.MusicAudioOut.onChannel(instance, channel);
 		ClipSounds.onPlay(pitch, volume, instance, range, looping, position, channel);
 	}
 }

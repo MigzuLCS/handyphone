@@ -79,6 +79,9 @@ public class PhoneInputScreen extends Screen {
 				synchronized (ctrl.os) {
 					ctrl.os.pointerDown(p[0], p[1]);
 				}
+			} else {
+				// Fora da tela: as teclas de volume da lateral e o cartão da música (1.7).
+				PhoneSide.click(ctrl, x / this.width, y / this.height, (double) this.width / this.height);
 			}
 			return true;
 		}
@@ -104,6 +107,7 @@ public class PhoneInputScreen extends Screen {
 	public boolean mouseReleased(final double x, final double y, final int button) {
 		if (button == InputConstants.MOUSE_BUTTON_LEFT) {
 			PhoneCursor.setPressed(false);
+			PhoneSide.release();
 			float[] p = pick(x, y);
 			synchronized (ctrl.os) {
 				ctrl.os.pointerUp(p != null ? p[0] : -1000f, p != null ? p[1] : -1000f);
@@ -263,6 +267,7 @@ public class PhoneInputScreen extends Screen {
 			key.setDown(false);
 		}
 		PhoneCursor.release();
+		PhoneSide.release();
 		ctrl.onScreenRemoved();
 		super.removed();
 	}

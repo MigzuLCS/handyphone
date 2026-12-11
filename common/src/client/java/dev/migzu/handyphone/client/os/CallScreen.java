@@ -72,13 +72,17 @@ final class CallScreen extends AppContent {
 		String peer = call.firstNumber();
 		String name = group ? (groupConversation != null ? groupConversation.title : Lang.t("handyphone.call.group_default")) : peer.isEmpty() ? "" : os.data.displayName(peer);
 		boolean known = !group && !peer.isEmpty() && os.data.contacts.containsKey(peer);
+		if (os.isStill()) {
+			// Vista de fora (1.7): só "Em ligação", sem nome, número nem tempo.
+			name = Lang.t("handyphone.still.in_call");
+		}
 		float cx = x + w / 2f;
 
 		// Situação.
 		String status = switch (call.state) {
 			case PhoneData.CALL_OUTGOING -> Lang.t("handyphone.call.calling") + ".".repeat(1 + (int) (os.time * 2.5) % 3);
 			case PhoneData.CALL_INCOMING -> Lang.t("handyphone.call.incoming");
-			case PhoneData.CALL_ACTIVE -> duration((PhoneClock.millis() - call.answeredLocalMs) / 1000);
+			case PhoneData.CALL_ACTIVE -> os.isStill() ? "" : duration((PhoneClock.millis() - call.answeredLocalMs) / 1000);
 			default -> endedText(call);
 		};
 		g.setColor(new Color(255, 255, 255, 190));

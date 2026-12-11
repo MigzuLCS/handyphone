@@ -34,7 +34,11 @@ public final class PhoneDisplay {
 	/** Cursor de mão em pixels (1.5): aberta e fechada (botão apertado), com filtro sem suavizar (pixel nítido). */
 	public static final Identifier CURSOR_HAND_TEXTURE = HandyPhoneMc.id("dynamic/phone_cursor_hand");
 	public static final Identifier CURSOR_FIST_TEXTURE = HandyPhoneMc.id("dynamic/phone_cursor_fist");
+	/** O cartão "tocando agora" ao lado do aparelho (1.7, {@link PhoneSide}): imagem própria, refeita só quando o que ele mostra muda. */
+	public static final Identifier CARD_TEXTURE = HandyPhoneMc.id("dynamic/phone_side_card");
 	private static final float PIXEL_SCALE = 2.5f;
+	private static final int CARD_W = Math.round((PhoneOS.SIDE_CARD_W + 2 * PhoneOS.SIDE_CARD_MARGIN) * PIXEL_SCALE);
+	private static final int CARD_H = Math.round((PhoneOS.SIDE_CARD_H + 2 * PhoneOS.SIDE_CARD_MARGIN) * PIXEL_SCALE);
 	public static final int WIDTH = Math.round(PhoneOS.FACE_W * PIXEL_SCALE);
 	public static final int HEIGHT = Math.round(PhoneOS.FACE_H * PIXEL_SCALE);
 
@@ -42,6 +46,17 @@ public final class PhoneDisplay {
 	private LinearTexture screen;
 	private LinearTexture body;
 	private LinearTexture back;
+
+	// Cartão da música: desenhado pela thread de desenho (com a trava do celular) quando a assinatura muda, subido pela de render.
+	private LinearTexture card;
+	private int[] readyCard, spareCard;
+	/** Há algo tocando ou pausado (decidido pela thread de desenho). */
+	private volatile boolean cardWanted;
+	/** Thread de render: a textura do cartão já recebeu uma imagem. */
+	private boolean cardUploaded;
+	private BufferedImage cardImage;
+	private long cardStamp;
+	private boolean cardFirst = true;
 
 	private final Object frameLock = new Object();
 	private int[] readyFrame;
@@ -77,20 +92,29 @@ public final class PhoneDisplay {
 	// que alguém com aquele tema aparece e de novo a cada minuto (o relógio dos widgets), e subida na thread de render. Até a primeira ficar
 	// pronta, a tela sai preta.
 	private static final int THEMES = PhoneOS.THEME_IDS.size();
-	private static final Identifier[] STILL_IDS = new Identifier[THEMES];
-	private static final LinearTexture[] STILL_TEXTURES = new LinearTexture[THEMES];
-	private static final int[][] STILL_READY = new int[THEMES][];
-	private static final boolean[] STILL_PENDING = new boolean[THEMES];
-	private static final long[] STILL_MINUTE = new long[THEMES];
+	/** 1.7: uma imagem por tema e por atividade (o que a tela mostra, {@code PhonePayloads.ACTIVITY_*}). */
+	private static final int ACTS = dev.migzu.handyphone.net.PhonePayloads.MAX_ACTIVITY + 1, SLOTS = THEMES * ACTS;
+	private static final Identifier[] STILL_IDS = new Identifier[SLOTS];
+	private static final LinearTexture[] STILL_TEXTURES = new LinearTexture[SLOTS];
+	private static final int[][] STILL_READY = new int[SLOTS][];
+	private static final boolean[] STILL_PENDING = new boolean[SLOTS];
+	private static final long[] STILL_MINUTE = new long[SLOTS];
 	private static final float STILL_SCALE = 1f;
 	static final int STILL_W = Math.round(PhoneOS.FACE_W * STILL_SCALE), STILL_H = Math.round(PhoneOS.FACE_H * STILL_SCALE);
 
-	/** Textura da tela parada do tema {@code index} (ordem de {@link PhoneOS#THEME_IDS}), ou null se ainda não está pronta. Thread de render. */
-	public static Identifier stillTexture(int index) {
-		if (index < 0 || index >= THEMES) {
-			index = PhoneOS.THEME_IDS.indexOf("flat");
+	/** Textura da tela parada: {@code code} = índice do tema (ordem de {@link PhoneOS#THEME_IDS}) + atividade << 8; null se ainda não está pronta. Thread de render. */
+	public static Identifier stillTexture(int code) {
+		// O código traz o tema nos 8 bits de baixo e a atividade acima (PhoneWorldModel.screenCode).
+		int theme = code & 0xFF, act = code >> 8;
+		if (theme >= THEMES) {
+			theme = PhoneOS.THEME_IDS.indexOf("flat");
 		}
-		long minute = System.currentTimeMillis() / 60_000L;
+		if (act < 0 || act >= ACTS) {
+			act = 0;
+		}
+		int index = theme * ACTS + act;
+		// A tela inicial tem o relógio dos widgets: refeita a cada minuto. As outras só uma vez.
+		long minute = act == 0 ? System.currentTimeMillis() / 60_000L : 1;
 		int[] ready;
 		synchronized (STILL_READY) {
 			ready = STILL_READY[index];
@@ -103,22 +127,23 @@ public final class PhoneDisplay {
 		}
 		if (ready != null) {
 			if (STILL_TEXTURES[index] == null) {
-				Identifier id = HandyPhoneMc.id("dynamic/phone_still_" + PhoneOS.THEME_IDS.get(index));
-				LinearTexture texture = new LinearTexture("handyphone still " + PhoneOS.THEME_IDS.get(index), STILL_W, STILL_H);
+				Identifier id = HandyPhoneMc.id("dynamic/phone_still_" + PhoneOS.THEME_IDS.get(index / ACTS) + (index % ACTS == 0 ? "" : "_" + index % ACTS));
+				LinearTexture texture = new LinearTexture("handyphone still " + index, STILL_W, STILL_H);
 				Minecraft.getInstance().getTextureManager().register(id, texture);
 				STILL_TEXTURES[index] = texture;
 				STILL_IDS[index] = id;
 			}
 			upload(STILL_TEXTURES[index], ready);
 		}
-		return STILL_IDS[index];
+		// Enquanto a imagem da atividade é desenhada (outra thread, a primeira vez), a da tela inicial no lugar do vidro escuro.
+		return STILL_IDS[index] != null ? STILL_IDS[index] : STILL_IDS[theme * ACTS];
 	}
 
 	private static void drawStill(int index) {
 		Thread t = new Thread(() -> {
 			int[] px;
 			try {
-				BufferedImage img = PhoneOS.renderStill(PhoneOS.THEME_IDS.get(index), STILL_SCALE);
+				BufferedImage img = PhoneOS.renderStill(PhoneOS.THEME_IDS.get(index / ACTS), index % ACTS, STILL_SCALE);
 				px = ((DataBufferInt) img.getRaster().getDataBuffer()).getData();
 				toAbgr(px, px);
 			} catch (RuntimeException | LinkageError e) {
@@ -171,6 +196,72 @@ public final class PhoneDisplay {
 			}
 		}
 		uploadVideo();
+		uploadCard();
+	}
+
+	/** Thread de render: há cartão para desenhar ao lado do aparelho. */
+	public boolean cardVisible() {
+		return cardWanted && cardUploaded;
+	}
+
+	/**
+	 * Com a trava do celular: se o que o cartão mostra mudou, desenha de novo e devolve os pixels (já na ordem da textura); senão null.
+	 * Sem música, só marca que não há cartão.
+	 */
+	private int[] drawCardIfChanged() {
+		long stamp = os.sideCardStamp();
+		if (stamp == cardStamp && !cardFirst) {
+			return null;
+		}
+		cardFirst = false;
+		cardStamp = stamp;
+		if (stamp == 0) {
+			cardWanted = false;
+			return null;
+		}
+		if (cardImage == null) {
+			cardImage = new BufferedImage(CARD_W, CARD_H, BufferedImage.TYPE_INT_ARGB);
+		}
+		int[] src = ((DataBufferInt) cardImage.getRaster().getDataBuffer()).getData();
+		Arrays.fill(src, 0);
+		Graphics2D g = cardImage.createGraphics();
+		g.scale(PIXEL_SCALE, PIXEL_SCALE);
+		os.renderSideCard(g);
+		g.dispose();
+		int[] out;
+		synchronized (frameLock) {
+			out = spareCard != null ? spareCard : new int[CARD_W * CARD_H];
+			spareCard = null;
+		}
+		toAbgr(src, out);
+		return out;
+	}
+
+	private void publishCard(int[] px) {
+		synchronized (frameLock) {
+			if (readyCard != null) {
+				spareCard = readyCard;
+			}
+			readyCard = px;
+		}
+		cardWanted = true;
+	}
+
+	/** A imagem nova do cartão, se a thread de desenho deixou uma (thread de render). */
+	private void uploadCard() {
+		int[] px;
+		synchronized (frameLock) {
+			px = readyCard;
+			readyCard = null;
+		}
+		if (px == null) {
+			return;
+		}
+		upload(card, px);
+		cardUploaded = true;
+		synchronized (frameLock) {
+			spareCard = px;
+		}
 	}
 
 	/** O quadro novo do clipe, se a thread de desenho deixou um (thread de render). */
@@ -239,6 +330,11 @@ public final class PhoneDisplay {
 				toAbgr(src, out);
 				upload(screen, out);
 			}
+			int[] cardPx = drawCardIfChanged();
+			if (cardPx != null) {
+				publishCard(cardPx);
+				uploadCard();
+			}
 		}
 	}
 
@@ -251,6 +347,8 @@ public final class PhoneDisplay {
 		synchronized (os) {
 			os.setVideoOnGlass(!PhoneClock.VIRTUAL);
 		}
+		card = new LinearTexture("handyphone side card", CARD_W, CARD_H);
+		Minecraft.getInstance().getTextureManager().register(CARD_TEXTURE, card);
 		back = new LinearTexture("handyphone back", WIDTH, HEIGHT);
 		Minecraft.getInstance().getTextureManager().register(BACK_TEXTURE, back);
 		for (boolean closed : new boolean[] {false, true}) {
@@ -325,6 +423,8 @@ public final class PhoneDisplay {
 		boolean first = true;
 		PhoneOS.VideoSurface surface = null;
 		BufferedImage lastVideo = null;
+		// A thread recomeça (o celular voltou à mão): o cartão é conferido de novo.
+		cardFirst = true;
 		try {
 			while (System.nanoTime() - lastRequestNanos < 3_000_000_000L) {
 				long start = System.nanoTime();
@@ -332,6 +432,7 @@ public final class PhoneDisplay {
 				double dt = (start - last) / 1e9;
 				last = start;
 				boolean drew = false;
+				int[] cardPx;
 				synchronized (os) {
 					os.step(dt);
 					if (os.consumeDirty() || first) {
@@ -345,6 +446,10 @@ public final class PhoneDisplay {
 						first = false;
 						surface = os.videoSurface();
 					}
+					cardPx = drawCardIfChanged();
+				}
+				if (cardPx != null) {
+					publishCard(cardPx);
 				}
 				// O quadro do clipe da vez (o decodificador troca a imagem a cada quadro): convertido aqui, subido pela thread de render.
 				// Antes de publicar a imagem da tela: a tela com o furo nunca chega sem o quadro (o furo sairia preto por um quadro do jogo).

@@ -45,7 +45,9 @@ repositories {
 }
 
 // -Pjoin: os clientes entram direto no servidor de teste (127.0.0.1:25571, porta do run/1.21.11-fabric-server/server.properties).
-def joinArgs = providers.gradleProperty("join").isPresent() ? ["--quickPlayMultiplayer", "127.0.0.1:25571"] : []
+// -Pjoin=<endereço:porta> entra noutro servidor (ex.: 127.0.0.1:25572, o do NeoForge 1.21.11).
+def joinValue = providers.gradleProperty("join").getOrNull()
+def joinArgs = joinValue != null ? ["--quickPlayMultiplayer", joinValue.contains(":") ? joinValue : "127.0.0.1:25571"] : []
 
 loom {
 	splitEnvironmentSourceSets()
@@ -300,5 +302,26 @@ tasks.matching { it.name == "runClientGameTest" }.configureEach {
 	// mesmo servidor várias vezes). É do ambiente de teste, não do mod. -Pnetsync liga de novo para reproduzir.
 	if (!project.hasProperty("netsync")) {
 		systemProperty "fabric.client.gametest.disableNetworkSynchronizer", "true"
+	}
+}
+
+// Paper 1.21.11: ./gradlew :fabric1.21.11:runClientGameTest -Ppaper [-Pvoice] [-Pmap] roda SÓ o PhonePaperTest contra um Paper 1.21.11
+// de verdade, montado pelo :paper1.21.11:preparePaperTest (como no fabric26.3).
+tasks.named("processGametestResources") {
+	inputs.property "paper", project.hasProperty("paper")
+	if (project.hasProperty("paper")) {
+		doLast {
+			def modJson = new File(destinationDir, "fabric.mod.json")
+			modJson.text = modJson.text.replaceAll(/(?s)"fabric-client-gametest": \[.*?\]/,
+				'"fabric-client-gametest": ["dev.migzu.handyphone.test.PhonePaperTest"]')
+		}
+	}
+}
+if (project.hasProperty("paper")) {
+	tasks.matching { it.name == "runClientGameTest" }.configureEach {
+		dependsOn(":paper1.21.11:preparePaperTest")
+		systemProperty "handyphone.paper.dir", rootProject.file("build/paper-test-1.21.11").absolutePath
+		systemProperty "handyphone.paper.voice", String.valueOf(project.hasProperty("voice"))
+		systemProperty "handyphone.paper.map", String.valueOf(project.hasProperty("map"))
 	}
 }

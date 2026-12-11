@@ -23,6 +23,7 @@ import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
@@ -50,6 +51,17 @@ final class AeroTheme extends Theme {
 
 	private static final Color HOLO = new Color(0x35B5E5);
 
+
+	@Override
+	int pageGrid() {
+		return 12;
+	}
+
+	@Override
+	float[] pageDotsBox(PhoneOS os) {
+		int pages = os.homePages();
+		return new float[] {SX + SW / 2f - pages * 5 - 2, DOCK_Y - 23, pages * 10 + 4, 13};
+	}
 
 	@Override
 	String id() {
@@ -296,6 +308,9 @@ final class AeroTheme extends Theme {
 		g.setColor(new Color(0xE8EEF5));
 		g.setFont(font(Font.BOLD, 5.4f));
 		Ui.text(g, "3G", sx - 8.5f, base - 2.6f);
+		if (os.soundMode() != PhoneSettings.MODE_SOUND) {
+			Ui.soundModeIcon(g, os.soundMode(), sx - 16f, SY + STATUS_H / 2f, 0.85f, new Color(0xE8EEF5));
+		}
 	}
 
 	private void drawLock(Graphics2D g, PhoneOS os, float u) {
@@ -345,14 +360,18 @@ final class AeroTheme extends Theme {
 
 	private void drawHome(Graphics2D g, PhoneOS os, float u) {
 		Composite old = g.getComposite();
-		drawHero(g, stagger(u, 0.05f));
+		drawHero(g, os, stagger(u, 0.05f));
 
 		float dockIn = stagger(u, 0.25f);
 		g.setComposite(AlphaComposite.SrcOver.derive(clamp01(dockIn)));
 		// Indicador de páginas: bolinhas com a casinha no meio.
-		float py = DOCK_Y - 17, pcx = SX + SW / 2f;
-		for (int i = -2; i <= 2; i++) {
+		float py = DOCK_Y - 17;
+		int pages = os.homePages();
+		for (int i = 0; pages > 1 && i < pages; i++) {
+			float pcx = SX + SW / 2f + (i - (pages - 1) / 2f) * 10;
+			g.setColor(i == os.homePage ? Color.WHITE : new Color(255, 255, 255, 120));
 			if (i == 0) {
+				// A primeira página leva a casinha.
 				Path2D house = new Path2D.Float();
 				house.moveTo(pcx, py - 3.4f);
 				house.lineTo(pcx + 3.8f, py);
@@ -362,11 +381,9 @@ final class AeroTheme extends Theme {
 				house.lineTo(pcx - 2.6f, py);
 				house.lineTo(pcx - 3.8f, py);
 				house.closePath();
-				g.setColor(Color.WHITE);
 				g.fill(house);
 			} else {
-				g.setColor(new Color(255, 255, 255, 120));
-				g.fill(new RoundRectangle2D.Float(pcx + i * 10 - 1.7f, py - 1.4f, 3.4f, 3.4f, 1.4f, 1.4f));
+				g.fill(new RoundRectangle2D.Float(pcx - 1.7f, py - 1.4f, 3.4f, 3.4f, 1.4f, 1.4f));
 			}
 		}
 		// Linha que separa o dock.
@@ -399,8 +416,13 @@ final class AeroTheme extends Theme {
 		g.setComposite(old);
 	}
 
+	@Override
+	float[] clockBox(PhoneOS os) {
+		return new float[] {SX + 6, HERO_Y, SW - 12, HERO_H};
+	}
+
 	/** Widget grande do topo: relógio sobre um céu com sol, nuvens e grama. */
-	private void drawHero(Graphics2D g, float in) {
+	private void drawHero(Graphics2D g, PhoneOS os, float in) {
 		if (in <= 0) {
 			return;
 		}
@@ -417,17 +439,77 @@ final class AeroTheme extends Theme {
 		RoundRectangle2D box = new RoundRectangle2D.Float(x, y, w, h, 5, 5);
 		Shape oldClip = g.getClip();
 		g.clip(box);
-		g.setPaint(new GradientPaint(0, y, new Color(0x1F7BE0), 0, y + h, new Color(0xB5E4FF)));
+		// O céu segue o tempo do jogo onde o jogador está (1.7, app Clima); sem o clima do servidor, o dia de sol de sempre.
+		int kind = WeatherApp.currentIcon(os);
+		boolean wet = kind == WeatherApp.RAIN || kind == WeatherApp.STORM || kind == WeatherApp.CLOUD;
+		Color skyTop = switch (kind) {
+			case WeatherApp.MOON -> new Color(0x0E1840);
+			case WeatherApp.RAIN, WeatherApp.CLOUD -> new Color(0x56657D);
+			case WeatherApp.STORM -> new Color(0x262B42);
+			case WeatherApp.SNOW -> new Color(0x8FA7C8);
+			default -> new Color(0x1F7BE0);
+		};
+		Color skyBottom = switch (kind) {
+			case WeatherApp.MOON -> new Color(0x3A4F8F);
+			case WeatherApp.RAIN, WeatherApp.CLOUD -> new Color(0xAEB9C8);
+			case WeatherApp.STORM -> new Color(0x5A6283);
+			case WeatherApp.SNOW -> new Color(0xE6EEF8);
+			default -> new Color(0xB5E4FF);
+		};
+		g.setPaint(new GradientPaint(0, y, skyTop, 0, y + h, skyBottom));
 		g.fill(box);
 
-		// Sol com halo.
 		float sx = x + w * 0.74f, sy = y + 36;
-		g.setPaint(new RadialGradientPaint(sx, sy, 46, new float[] {0f, 0.25f, 1f},
-			new Color[] {new Color(255, 255, 235, 255), new Color(255, 244, 170, 170), new Color(255, 244, 170, 0)}));
-		g.fill(new Ellipse2D.Float(sx - 46, sy - 46, 92, 92));
+		if (kind == WeatherApp.MOON) {
+			// Lua com brilho e algumas estrelas.
+			g.setPaint(new RadialGradientPaint(sx, sy, 34, new float[] {0f, 0.3f, 1f},
+				new Color[] {new Color(235, 240, 255, 150), new Color(200, 215, 255, 60), new Color(200, 215, 255, 0)}));
+			g.fill(new Ellipse2D.Float(sx - 34, sy - 34, 68, 68));
+			g.setColor(new Color(255, 255, 255, 200));
+			float[][] stars = {{0.08f, 12}, {0.22f, 26}, {0.36f, 9}, {0.5f, 22}, {0.62f, 8}, {0.93f, 18}, {0.86f, 40}};
+			for (float[] st : stars) {
+				g.fill(new Ellipse2D.Float(x + w * st[0], y + st[1], 1.6f, 1.6f));
+			}
+			WeatherApp.icon(g, WeatherApp.MOON, sx, sy, 30f, true);
+		} else if (!wet && kind != WeatherApp.SNOW) {
+			// Sol com halo.
+			g.setPaint(new RadialGradientPaint(sx, sy, 46, new float[] {0f, 0.25f, 1f},
+				new Color[] {new Color(255, 255, 235, 255), new Color(255, 244, 170, 170), new Color(255, 244, 170, 0)}));
+			g.fill(new Ellipse2D.Float(sx - 46, sy - 46, 92, 92));
+		}
 
-		// Nuvens.
-		g.setColor(new Color(255, 255, 255, 225));
+		// Chuva, neve ou raio atrás das nuvens.
+		if (kind == WeatherApp.RAIN || kind == WeatherApp.STORM) {
+			g.setColor(new Color(200, 225, 255, 170));
+			g.setStroke(new BasicStroke(1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+			for (int i = 0; i < 26; i++) {
+				float rx = x + (i * 37 % 100) / 100f * w, ry = y + 22 + (i * 53 % 60);
+				g.draw(new Line2D.Float(rx, ry, rx - 2, ry + 6));
+			}
+		} else if (kind == WeatherApp.SNOW) {
+			g.setColor(new Color(255, 255, 255, 230));
+			for (int i = 0; i < 30; i++) {
+				float fx = x + (i * 37 % 100) / 100f * w, fy = y + 20 + (i * 53 % 62);
+				g.fill(new Ellipse2D.Float(fx, fy, 2.2f, 2.2f));
+			}
+		}
+		if (kind == WeatherApp.STORM) {
+			Path2D bolt = new Path2D.Float();
+			float bx = x + w * 0.62f, by = y + 30;
+			bolt.moveTo(bx + 4, by);
+			bolt.lineTo(bx - 3, by + 14);
+			bolt.lineTo(bx + 2, by + 14);
+			bolt.lineTo(bx - 2, by + 26);
+			bolt.lineTo(bx + 8, by + 10);
+			bolt.lineTo(bx + 3, by + 10);
+			bolt.lineTo(bx + 7, by);
+			bolt.closePath();
+			g.setColor(new Color(0xFFD23D));
+			g.fill(bolt);
+		}
+
+		// Nuvens (mais cinzentas com chuva).
+		g.setColor(wet ? new Color(0xD3DAE5) : kind == WeatherApp.MOON ? new Color(200, 210, 235, 120) : new Color(255, 255, 255, 225));
 		float[][] puffs = {{0.50f, 62, 15}, {0.60f, 57, 19}, {0.71f, 63, 15}, {0.10f, 72, 11}, {0.19f, 69, 14}, {0.29f, 73, 11}, {0.90f, 68, 13}};
 		for (float[] p : puffs) {
 			g.fill(new Ellipse2D.Float(x + w * p[0] - p[2], y + p[1] - p[2] * 0.62f, p[2] * 2, p[2] * 1.24f));
@@ -440,7 +522,11 @@ final class AeroTheme extends Theme {
 		hill.lineTo(x + w, y + h);
 		hill.lineTo(x, y + h);
 		hill.closePath();
-		g.setPaint(new GradientPaint(0, y + h - 30, new Color(0x9BE04C), 0, y + h, new Color(0x2F8A1C)));
+		Color hillTop = kind == WeatherApp.SNOW ? new Color(0xF4F8FF) : kind == WeatherApp.MOON ? new Color(0x4C7A2A)
+			: wet ? new Color(0x7DB84A) : new Color(0x9BE04C);
+		Color hillBottom = kind == WeatherApp.SNOW ? new Color(0xBCCBDD) : kind == WeatherApp.MOON ? new Color(0x163E10)
+			: wet ? new Color(0x2A7019) : new Color(0x2F8A1C);
+		g.setPaint(new GradientPaint(0, y + h - 30, hillTop, 0, y + h, hillBottom));
 		g.fill(hill);
 		g.setColor(new Color(0x4A3418));
 		g.fill(new Rectangle2D.Float(x + w * 0.865f, y + h - 34, 1.8f, 12));

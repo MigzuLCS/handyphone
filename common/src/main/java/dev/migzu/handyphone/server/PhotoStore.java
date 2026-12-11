@@ -70,9 +70,16 @@ final class PhotoStore {
 		/** Clipes (1.6): duração em ms e se tem som. Nulos nas fotos (e por isso fora do índice delas). */
 		Integer durationMs;
 		Boolean audio;
+		/** Mensagens de voz (1.7): a onda (barras 0..255) em Base64, para o celular desenhar sem baixar o arquivo. Nula nos outros. */
+		String wave;
 
 		boolean isClip() {
 			return format == PhotoCodec.FORMAT_CLIP;
+		}
+
+		/** Mensagem de voz (1.7): sem miniatura, nunca numa galeria (nasce "oculta": só existe enquanto uma conversa a usa). */
+		boolean isVoice() {
+			return format == PhotoCodec.FORMAT_VOICE;
 		}
 
 		long bytes() {
@@ -213,7 +220,9 @@ final class PhotoStore {
 	 */
 	void writeFiles(long id, int format, byte[] full, byte[] thumb) throws IOException {
 		writeAtomic(dir.resolve(id + "." + PhotoCodec.extension(format)), full);
-		writeAtomic(dir.resolve(id + ".t." + PhotoCodec.extension(PhotoCodec.FORMAT_JPEG)), thumb);
+		if (thumb != null) {
+			writeAtomic(dir.resolve(id + ".t." + PhotoCodec.extension(PhotoCodec.FORMAT_JPEG)), thumb);
+		}
 	}
 
 	/** Apaga os arquivos de uma foto que não chegou a ser registrada. */
@@ -244,6 +253,23 @@ final class PhotoStore {
 		photo.y = y;
 		photo.z = z;
 		return register(photo);
+	}
+
+	/**
+	 * Registra uma mensagem de voz (1.7) cujo arquivo já foi gravado. Nasce oculta: não aparece em galeria nenhuma, conta só no espaço
+	 * de voz do dono ({@link #hiddenBytes}) e sai quando a última conversa a larga.
+	 */
+	Photo registerVoice(long id, UUID owner, int size, int durationMs, String wave) throws IOException {
+		Photo voice = new Photo();
+		voice.id = id;
+		voice.owner = owner;
+		voice.time = System.currentTimeMillis();
+		voice.format = PhotoCodec.FORMAT_VOICE;
+		voice.size = size;
+		voice.durationMs = durationMs;
+		voice.wave = wave;
+		voice.hidden = true;
+		return register(voice);
 	}
 
 	/** Registra um clipe (1.6) cujos arquivos já foram gravados; {@code imported} = veio de um GIF do computador. */
@@ -298,7 +324,9 @@ final class PhotoStore {
 	void copyTo(Photo photo, Path folder) throws IOException {
 		Files.createDirectories(folder);
 		Files.copy(fullPath(photo), folder.resolve(fullPath(photo).getFileName().toString()), StandardCopyOption.REPLACE_EXISTING);
-		Files.copy(thumbPath(photo), folder.resolve(thumbPath(photo).getFileName().toString()), StandardCopyOption.REPLACE_EXISTING);
+		if (photo.thumbSize > 0) {
+			Files.copy(thumbPath(photo), folder.resolve(thumbPath(photo).getFileName().toString()), StandardCopyOption.REPLACE_EXISTING);
+		}
 	}
 
 	byte[] read(Photo photo, boolean thumb) throws IOException {
@@ -381,7 +409,7 @@ final class PhotoStore {
 							continue;
 						}
 						photo.owner = owner;
-						if (!Files.exists(fullPath(photo)) || !Files.exists(thumbPath(photo))) {
+						if (!Files.exists(fullPath(photo)) || photo.thumbSize > 0 && !Files.exists(thumbPath(photo))) {
 							HandyPhoneCore.LOGGER.warn("Photo {} of {} is in the index but its file is gone; dropped", photo.id, owner);
 							changed = true;
 							continue;

@@ -34,6 +34,7 @@ public final class CallAudio {
 		PhoneData.CallView view = os.callView();
 		if (mc.player == null) {
 			stopLoop();
+			os.stopRingFile();
 			lastState = PhoneData.CALL_NONE;
 			lastId = 0;
 			lastJoined = 0;
@@ -57,7 +58,18 @@ public final class CallAudio {
 			lastState = state;
 			lastId = view.id();
 		}
-		PhoneSound wanted = !sounds ? null : state == PhoneData.CALL_INCOMING ? PhoneSound.RINGTONE : state == PhoneData.CALL_OUTGOING ? PhoneSound.CALL_DIAL : null;
+		// Modo do celular (1.7): no Vibrar e no Silencioso a ligação recebida aparece sem tocar (o Vibrar treme o aparelho, PhoneOS.vibration).
+		boolean ring = sounds && state == PhoneData.CALL_INCOMING && os.soundMode() == dev.migzu.handyphone.client.os.PhoneSettings.MODE_SOUND;
+		// Toque deste computador (1.7): toca em laço pela saída de toques; se o arquivo não serve, cai no toque do tema.
+		PhoneOS.Tone tone = ring ? os.ringtone() : null;
+		boolean fileRing = tone != null && tone.file() != null && os.ringFile(tone.file());
+		if (!fileRing) {
+			os.stopRingFile();
+		}
+		PhoneSound wanted = ring ? (fileRing ? null : PhoneSound.RINGTONE) : sounds && state == PhoneData.CALL_OUTGOING ? PhoneSound.CALL_DIAL : null;
+		if (wanted == PhoneSound.RINGTONE) {
+			theme = tone.theme();
+		}
 		if (wanted != loopKind) {
 			stopLoop();
 			loopKind = wanted;

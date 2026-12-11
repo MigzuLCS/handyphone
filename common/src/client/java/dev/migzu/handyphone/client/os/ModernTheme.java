@@ -237,6 +237,12 @@ final class ModernTheme extends Theme {
 		g.setComposite(old);
 	}
 
+	@Override
+	float[] clockBox(PhoneOS os) {
+		// Sem widget de relógio na tela inicial: a hora da barra de status.
+		return new float[] {SX + 12, SY + 6, 48, 18};
+	}
+
 	private void drawHome(Graphics2D g, PhoneOS os, float u, float a) {
 		Composite old = g.getComposite();
 		AffineTransform base = g.getTransform();
@@ -385,6 +391,15 @@ final class ModernTheme extends Theme {
 		g.setColor(c);
 		g.setFont(font(Font.BOLD, 9.2f));
 		Ui.text(g, os.clockText(), SX + 20, SY + 18.5f);
+		// Na tela inicial (o Moderno não tem widget de relógio), o tempo do jogo ao lado da hora (1.7).
+		int kind = WeatherApp.currentIcon(os);
+		if (kind >= 0 && a < 0.45f) {
+			Composite before = g.getComposite();
+			g.setComposite(AlphaComposite.SrcOver.derive(alpha * clamp01(1 - a / 0.45f)));
+			WeatherApp.icon(g, kind, SX + 20 + Ui.textWidth(g, os.clockText()) + 9, SY + 15.5f, 13f, true);
+			g.setComposite(before);
+			g.setColor(c);
+		}
 
 		float bx = SX + SW - 44, by = SY + 11;
 		for (int i = 0; i < 4; i++) {
@@ -398,6 +413,9 @@ final class ModernTheme extends Theme {
 		g.fill(new RoundRectangle2D.Float(tx + 17.2f, by + 3f, 1.3f, 2.8f, 1, 1));
 		g.setColor(c);
 		g.fill(new RoundRectangle2D.Float(tx + 1.3f, by + 1.9f, 11.5f, 5f, 2.4f, 2.4f));
+		if (os.soundMode() != PhoneSettings.MODE_SOUND) {
+			Ui.soundModeIcon(g, os.soundMode(), bx - 9f, by + 4.4f, 0.95f, c);
+		}
 		g.setComposite(old);
 	}
 

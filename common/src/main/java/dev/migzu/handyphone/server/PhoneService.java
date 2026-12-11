@@ -11,6 +11,7 @@ import dev.migzu.handyphone.net.PhonePayloads.MessageEntry;
 import dev.migzu.handyphone.net.PhonePayloads.PhotoEntry;
 import dev.migzu.handyphone.clip.ClipValidator;
 import dev.migzu.handyphone.clip.HpClip;
+import dev.migzu.handyphone.clip.HpVoice;
 import dev.migzu.handyphone.photo.PhotoCodec;
 import java.io.IOException;
 import java.io.Reader;
@@ -96,6 +97,12 @@ public final class PhoneService {
 	private static final long CLIP_UPLOADS_MAX_BYTES = 64L * 1024 * 1024;
 	/** Começo do espaço de um clipe em envio (cresce conforme as partes chegam, até o tamanho declarado). */
 	private static final int CLIP_BUFFER_START = 64 * 1024;
+	/** Mensagens de voz (1.7): envios por minuto por jogador. */
+	private static final int VOICE_RATE = 10;
+	/** Folga sobre {@code maxVoiceSeconds} (o celular para no limite; o último pacote pode passar um pouco). */
+	static final int VOICE_SLACK_MS = 500;
+	/** O texto que um celular de antes da 1.7 recebe no lugar de uma mensagem de voz (o servidor não sabe o idioma dele). */
+	static final String VOICE_FALLBACK_TEXT = "\uD83C\uDFA4 Voice message (update HandyPhone to listen)";
 	/** Pacotes de parte de foto sem envio ativo tolerados antes de desconectar o jogador (só um cliente modificado faz isso). */
 	private static final int MAX_STRAYS = 40;
 	/** Orçamento de download de fotos por jogador: rajada e recarga por segundo, em bytes. */
@@ -195,6 +202,10 @@ public final class PhoneService {
 		boolean system;
 		/** Quem bloqueou o remetente na hora do envio e por isso nunca vê esta mensagem; null = ninguém. */
 		List<UUID> hiddenFrom;
+		/** Mensagem de voz (1.7): {@link #photo} é o id dela (que pode ter expirado). Arquivos antigos valem false. */
+		boolean voice;
+		/** Quem já ouviu a mensagem de voz (1.7); null = ninguém. */
+		List<UUID> heard;
 	}
 
 	/** Um envio de foto em andamento. */
@@ -213,6 +224,9 @@ public final class PhoneService {
 		long started;
 		/** Um clipe (1.6): o buffer tem o arquivo HPCLIP. */
 		boolean clip;
+		/** Uma mensagem de voz (1.7): o buffer tem o arquivo HPVOICE e {@link #conversation} é para onde vai. */
+		boolean voice;
+		long conversation;
 		/** Já foi para a thread de processamento; o espaço do jogador só libera quando o resultado voltar. */
 		boolean processing;
 		/** Onde o jogador estava ao começar o envio de uma foto da câmera (null = sem local: do computador ou offline). */
@@ -294,6 +308,9 @@ public final class PhoneService {
 	private PhotoStore photos;
 	/** Clipes de vídeo (1.6): mesma classe das fotos, pasta {@code clips/}, cota própria, mesmo contador de ids. */
 	private PhotoStore clips;
+	/** Mensagens de voz (1.7): mesma classe, pasta {@code voice/}, sem miniatura, sempre "ocultas" (só existem enquanto uma conversa as usa). */
+	private PhotoStore voices;
+	private final Map<UUID, ArrayDeque<Long>> recentVoiceUploads = new HashMap<>();
 	/** O scroll.in (1.4). */
 	private FeedService feed;
 	/** Fotos de perfil (1.5). */
@@ -305,6 +322,7 @@ public final class PhoneService {
 	private final LocationService location;
 	/** Celular visto de fora: quem está com ele na mão, repassado a quem está perto. */
 	private final PoseService poses;
+	private final WeatherService weather;
 	/** Ligações de voz (precisam do Simple Voice Chat). */
 	private final CallService calls;
 	private boolean photosAvailable = true;
@@ -368,9 +386,11 @@ public final class PhoneService {
 		this.dir = worldRoot.resolve("handyphone");
 		this.photos = new PhotoStore(dir);
 		this.clips = new PhotoStore(dir, "clips");
+		this.voices = new PhotoStore(dir, "voice");
 		this.location = new LocationService(this);
 		this.calls = new CallService(this);
 		this.poses = new PoseService(this);
+		this.weather = new WeatherService(this);
 		this.feed = new FeedService(this);
 		this.avatars = new AvatarService(this);
 	}
@@ -432,12 +452,14 @@ public final class PhoneService {
 			service.sendBlocked(player);
 			service.sendGallery(player);
 			service.sendClipGallery(player);
+			service.sendVoiceInfo(player);
 			service.location.onJoin(player);
 			service.calls.onJoin(player);
 			service.sendCallLog(player);
 			service.feed.onJoin(player);
 			service.sendInvites(player.getUUID());
 			service.avatars.onJoin(player);
+			service.weather.onJoin(player);
 		}
 	}
 
@@ -457,6 +479,7 @@ public final class PhoneService {
 			service.poses.onDisconnect(uuid);
 			service.feed.onDisconnect(uuid);
 			service.avatars.onDisconnect(uuid);
+			service.weather.onDisconnect(uuid);
 		}
 	}
 
@@ -483,7 +506,9 @@ public final class PhoneService {
 	private void tick() {
 		location.tick();
 		calls.tick();
+		tickVoiceInfo();
 		poses.tick();
+		weather.tick();
 		if (++tickCounter % 100 == 0) {
 			sweepUploads(System.currentTimeMillis());
 		}
@@ -989,6 +1014,12 @@ public final class PhoneService {
 		return service == null ? PhonePayloads.POSE_NONE : service.poses.poseOf(uuid);
 	}
 
+	/** Só para os testes: a atividade da tela que o servidor guardou de um jogador (1.7). */
+	public static int activityOf(UUID uuid) {
+		PhoneService service = instance;
+		return service == null ? PhonePayloads.ACTIVITY_HOME : service.poses.activityOf(uuid);
+	}
+
 	/** Número de 6 dígitos ainda não usado; passa para 7 se a faixa estiver ficando cheia. */
 	private String newNumber() {
 		int digits = byNumber.size() < 400_000 ? 6 : 7;
@@ -1147,7 +1178,11 @@ public final class PhoneService {
 		if (service.locked) {
 			// A pose do celular sai a cada puxada, sem o jogador pedir nada: não vale um aviso a cada vez (ela nem depende dos dados).
 			if (!(packet instanceof PhonePayloads.PhonePose)) {
-				notice(player, "handyphone.notice.unavailable");
+				// A atividade da tela, o pedido do clima e o "digitando" também saem sozinhos: descartados em silêncio.
+				if (!(packet instanceof PhonePayloads.PhoneActivity || packet instanceof PhonePayloads.WeatherGet
+					|| packet instanceof PhonePayloads.Typing)) {
+					notice(player, "handyphone.notice.unavailable");
+				}
 				return;
 			}
 		}
@@ -1184,6 +1219,12 @@ public final class PhoneService {
 		route(PhonePayloads.SendPhoto.TYPE, 2, (s, pl, p) -> s.onSendPhoto(pl, p));
 		route(PhonePayloads.ClipUploadBegin.TYPE, 3, (s, pl, p) -> s.onClipUploadBegin(pl, p));
 		route(PhonePayloads.ClipGet.TYPE, 0.5, (s, pl, p) -> s.onClipGet(pl, p));
+		// Mensagens de voz (1.7): começar um envio é como o de um clipe; ouvir e marcar como ouvida são baratos.
+		route(PhonePayloads.VoiceUploadBegin.TYPE, 3, (s, pl, p) -> s.onVoiceUploadBegin(pl, p));
+		route(PhonePayloads.VoiceGet.TYPE, 0.5, (s, pl, p) -> s.onVoiceGet(pl, p));
+		route(PhonePayloads.VoiceHeard.TYPE, 0.5, (s, pl, p) -> s.onVoiceHeard(pl, p));
+		route(PhonePayloads.Typing.TYPE, 0.25, (s, pl, p) -> s.onTyping(pl, p));
+		route(PhonePayloads.WeatherGet.TYPE, 1, (s, pl, p) -> s.weather.onGet(pl));
 		route(PhonePayloads.TileGet.TYPE, 0.05, (s, pl, p) -> s.location.onTileGet(pl, p));
 		route(PhonePayloads.SendLocation.TYPE, 2, (s, pl, p) -> s.location.onSendLocation(pl, p));
 		route(PhonePayloads.SendPin.TYPE, 2, (s, pl, p) -> s.location.onSendPin(pl, p));
@@ -1202,6 +1243,7 @@ public final class PhoneService {
 		// O mudo refaz o retrato de voz e avisa os dois lados: custa mais que um clique.
 		// Pose do celular (1.3): o cliente só manda quando muda; barato, mas no orçamento como todo o resto.
 		route(PhonePayloads.PhonePose.TYPE, 0.5, (s, pl, p) -> s.poses.onPose(pl, p));
+		route(PhonePayloads.PhoneActivity.TYPE, 0.5, (s, pl, p) -> s.poses.onActivity(pl, p));
 		route(PhonePayloads.CallMute.TYPE, 3, (s, pl, p) -> s.calls.mute(pl.getUUID(), p.id(), p.on()));
 		// scroll.in (1.4): publicar é caro (e tem limite por dia); curtir é barato, mas leva o estado (repetir não muda nada).
 		route(PhonePayloads.FeedGet.TYPE, 1, (s, pl, p) -> s.feed.onGet(pl, p));
@@ -1317,6 +1359,11 @@ public final class PhoneService {
 	 * que o aviso de uma chamada some para quem bloqueou quem chamou, sem diferença nenhuma para quem chamou.
 	 */
 	private boolean post(Conversation conversation, UUID sender, String text, long photo, StoredLoc loc, List<UUID> forcedHidden) {
+		return post(conversation, sender, text, photo, loc, forcedHidden, false);
+	}
+
+	/** Igual ao de cima; {@code voice} = {@code photo} é uma mensagem de voz (1.7). */
+	private boolean post(Conversation conversation, UUID sender, String text, long photo, StoredLoc loc, List<UUID> forcedHidden, boolean voice) {
 		if (sender != null && isMuted(sender)) {
 			return false;
 		}
@@ -1330,6 +1377,7 @@ public final class PhoneService {
 		message.text = text;
 		message.photo = photo;
 		message.loc = loc;
+		message.voice = voice;
 		if (sender != null) {
 			for (UUID member : conversation.members) {
 				if (!member.equals(sender) && isBlocked(member, sender)) {
@@ -1372,11 +1420,12 @@ public final class PhoneService {
 		dirtyConversations.add(conversation.id);
 		accountsDirty = true;
 
-		List<MessageEntry> single = List.of(entry(message));
 		for (UUID member : conversation.members) {
 			PhonePlayer online = server.player(member);
 			if (online != null && visibleTo(conversation, member, message)) {
+				List<MessageEntry> single = List.of(entryFor(online, conversation, message));
 				sendClipMeta(online, List.of(message.photo));
+				sendVoiceMeta(online, conversation, List.of(message));
 				// Só a entrada desta conversa (ela pode ser nova para quem recebe), e não a lista inteira: o custo de uma
 				// mensagem não pode crescer com o número de conversas de cada membro.
 				sendConversation(online, conversation);
@@ -2229,7 +2278,10 @@ public final class PhoneService {
 			conversationsOf.computeIfAbsent(member, k -> new HashSet<>()).add(conversation.id);
 		}
 		for (StoredMessage message : conversation.messages) {
-			addRef(message.photo, conversation.id);
+			// Uma mensagem de voz que expirou (1.7) guarda o id, mas o arquivo já saiu: não segura referência nenhuma.
+			if (!message.voice || voices.get(message.photo) != null) {
+				addRef(message.photo, conversation.id);
+			}
 		}
 	}
 
@@ -2275,13 +2327,15 @@ public final class PhoneService {
 		// Um valor que o servidor não reconhece (0, maior que a conversa, mais velho que o que ele guarda) vira o histórico completo.
 		boolean incremental = have > 0 && have <= conversation.lastSeq && have >= oldest - 1;
 		List<MessageEntry> history = new ArrayList<>();
+		List<StoredMessage> shownMessages = new ArrayList<>();
 		for (int i = stored.size() - 1; i >= 0 && (incremental || history.size() < HISTORY_SIZE); i--) {
 			StoredMessage message = stored.get(i);
 			if (incremental && message.seq <= have) {
 				break;
 			}
 			if (visibleTo(conversation, who, message)) {
-				history.add(entry(message));
+				history.add(entryFor(player, conversation, message));
+				shownMessages.add(message);
 			}
 		}
 		java.util.Collections.reverse(history);
@@ -2290,6 +2344,7 @@ public final class PhoneService {
 			shown.add(e.photo());
 		}
 		sendClipMeta(player, shown);
+		sendVoiceMeta(player, conversation, shownMessages);
 		sendConversation(player, conversation);
 		if (!incremental || focus || !history.isEmpty()) {
 			send(player, new PhonePayloads.Messages(conversation.id, !incremental, focus, history));
@@ -2300,6 +2355,17 @@ public final class PhoneService {
 	private String senderNumber(UUID sender) {
 		String number = numberOf(sender);
 		return number.isEmpty() ? "?" : number;
+	}
+
+	/**
+	 * A mensagem como este jogador a recebe: um celular de antes da 1.7 não conhece mensagens de voz e recebe um texto no lugar (sem o id,
+	 * que ele trataria como foto).
+	 */
+	private MessageEntry entryFor(PhonePlayer viewer, Conversation conversation, StoredMessage message) {
+		if (message.voice && !viewer.canSend(PhonePayloads.VoiceMeta.TYPE)) {
+			return new MessageEntry(message.seq, message.system ? "" : senderNumber(message.sender), message.time, VOICE_FALLBACK_TEXT, 0L, null);
+		}
+		return entry(message);
 	}
 
 	private MessageEntry entry(StoredMessage message) {
@@ -2343,10 +2409,12 @@ public final class PhoneService {
 			members.add(numberOf(member));
 		}
 		StoredMessage last = lastVisible(viewer, c);
+		// Mensagem de voz (1.7) para um celular antigo: o texto no lugar, sem "foto" (o novo recebe "foto" e o ConvLastVoices).
+		boolean oldVoice = last != null && last.voice && !knowsVoice(viewer);
 		return new ConversationEntry(
 			c.id, c.group, c.title, members, unreadFor(viewer, c, account.read.getOrDefault(c.id, 0)), c.lastSeq,
-			last != null && !last.system ? senderNumber(last.sender) : "", last != null ? last.text : "", last != null ? last.time : 0L,
-			last != null && last.photo != 0, last != null && last.loc != null
+			last != null && !last.system ? senderNumber(last.sender) : "", oldVoice ? VOICE_FALLBACK_TEXT : last != null ? last.text : "",
+			last != null ? last.time : 0L, last != null && last.photo != 0 && !oldVoice, last != null && last.loc != null
 		);
 	}
 
@@ -2357,6 +2425,7 @@ public final class PhoneService {
 		}
 		send(player, new PhonePayloads.ConvUpdate(conversationEntry(player.getUUID(), account(player), conversation)));
 		sendLastClips(player, List.of(conversation));
+		sendLastVoices(player, List.of(conversation));
 	}
 
 	/**
@@ -2420,6 +2489,7 @@ public final class PhoneService {
 			}
 		}
 		sendLastClips(player, listed);
+		sendLastVoices(player, listed);
 	}
 
 	/** Os números que o jogador bloqueou (para a tela de bloqueados). */
@@ -2666,7 +2736,9 @@ public final class PhoneService {
 		// O id é reservado já, na thread do servidor, para a thread de processamento gravar os arquivos com ele.
 		long id = takeMediaId();
 		try {
-			if (upload.clip) {
+			if (upload.voice) {
+				clipWorker.execute(() -> processVoice(who, upload, id));
+			} else if (upload.clip) {
 				clipWorker.execute(() -> processClip(who, upload, id));
 			} else {
 				photoWorker.execute(() -> processUpload(who, upload, id));
@@ -2755,7 +2827,7 @@ public final class PhoneService {
 		while (it.hasNext()) {
 			var entry = it.next();
 			Upload upload = entry.getValue();
-			if (!upload.processing && (now - upload.lastActivity > UPLOAD_TIMEOUT_MS || upload.clip && now - upload.started > CLIP_UPLOAD_DEADLINE_MS)) {
+			if (!upload.processing && (now - upload.lastActivity > UPLOAD_TIMEOUT_MS || (upload.clip || upload.voice) && now - upload.started > CLIP_UPLOAD_DEADLINE_MS)) {
 				it.remove();
 				failUpload(entry.getKey(), upload.token, refusal("handyphone.notice.photo.timeout"));
 			}
@@ -2798,11 +2870,11 @@ public final class PhoneService {
 		return false;
 	}
 
-	/** A foto está numa mensagem que o jogador pode ver nessa conversa? (Só pesa para quem entrou por convite: os outros veem tudo.) */
+	/**
+	 * A foto está numa mensagem que o jogador pode ver nessa conversa? Pesa para quem entrou por convite (só vê dali para frente) e, desde
+	 * a 1.7, para quem bloqueou quem mandou ({@code hiddenFrom}): antes, quem bloqueou ainda baixava a foto, o clipe ou a voz pelo id.
+	 */
 	private static boolean photoVisibleIn(Conversation conversation, UUID who, long photo) {
-		if (conversation.joinedAfter == null || !conversation.joinedAfter.containsKey(who)) {
-			return true;
-		}
 		for (StoredMessage m : conversation.messages) {
 			if (m.photo == photo && visibleTo(conversation, who, m)) {
 				return true;
@@ -2817,7 +2889,8 @@ public final class PhoneService {
 		// sai por aqui (o arquivo vem por ClipGet): um celular antigo nunca recebe bytes de vídeo achando que são uma foto. Pedindo a "foto
 		// inteira" de um clipe (celular antigo abrindo a publicação ou o balão), vai a miniatura no lugar, e não "apagada".
 		boolean asThumb = packet.thumb() || photo != null && photo.isClip();
-		if (photo == null || !canView(player.getUUID(), photo)) {
+		// Uma mensagem de voz (1.7) não tem imagem: a mesma resposta de "não existe".
+		if (photo == null || photo.isVoice() || !canView(player.getUUID(), photo)) {
 			send(player, new PhonePayloads.PhotoUnavailable(packet.id(), packet.thumb(), false));
 			return;
 		}
@@ -2859,7 +2932,7 @@ public final class PhoneService {
 	 */
 	private void onPhotoInfoGet(PhonePlayer player, PhonePayloads.PhotoInfoGet packet) {
 		PhotoStore.Photo photo = media(packet.id());
-		if (photo == null || !canView(player.getUUID(), photo)) {
+		if (photo == null || photo.isVoice() || !canView(player.getUUID(), photo)) {
 			return;
 		}
 		boolean owner = photo.owner.equals(player.getUUID());
@@ -2872,7 +2945,7 @@ public final class PhoneService {
 	public static PhonePayloads.PhotoInfo photoInfoFor(UUID who, long id) {
 		PhoneService service = instance;
 		PhotoStore.Photo photo = service != null ? service.media(id) : null;
-		if (photo == null || !service.canView(who, photo)) {
+		if (photo == null || photo.isVoice() || !service.canView(who, photo)) {
 			return null;
 		}
 		boolean owner = photo.owner.equals(who);
@@ -2935,17 +3008,20 @@ public final class PhoneService {
 	/** Uma foto ou um clipe pelo id (os dois saem do mesmo contador, então um id nunca é dos dois). */
 	PhotoStore.Photo media(long id) {
 		PhotoStore.Photo photo = photos.get(id);
-		return photo != null ? photo : clips.get(id);
+		if (photo == null) {
+			photo = clips.get(id);
+		}
+		return photo != null ? photo : voices.get(id);
 	}
 
 	/** O armazenamento a que a foto ou o clipe pertence. */
 	PhotoStore storeOf(PhotoStore.Photo photo) {
-		return photo.isClip() ? clips : photos;
+		return photo.isClip() ? clips : photo.isVoice() ? voices : photos;
 	}
 
 	/** O próximo id de foto ou clipe, sem reservar: nunca abaixo do maior id visto no disco de qualquer um dos dois. */
 	private long peekMediaId() {
-		return Math.max(data.nextPhotoId, Math.max(photos.maxIdOnDisk(), clips.maxIdOnDisk()) + 1);
+		return Math.max(data.nextPhotoId, Math.max(photos.maxIdOnDisk(), Math.max(clips.maxIdOnDisk(), voices.maxIdOnDisk())) + 1);
 	}
 
 	/** Reserva um id de foto ou clipe. */
@@ -3056,7 +3132,7 @@ public final class PhoneService {
 		}
 		long inFlight = 0;
 		for (Upload u : uploads.values()) {
-			if (u.clip) {
+			if (u.clip || u.voice) {
 				inFlight += u.total;
 			}
 		}
@@ -3228,6 +3304,442 @@ public final class PhoneService {
 			int from = i * PhonePayloads.MAX_CHUNK, to = Math.min(bytes.length, from + PhonePayloads.MAX_CHUNK);
 			send(player, new PhonePayloads.ClipData(clip.id, i, count, java.util.Arrays.copyOfRange(bytes, from, to)));
 		}
+	}
+
+	// ------------------------------------------------------------------ mensagens de voz (1.7)
+
+	/** As mensagens de voz existem aqui agora: ligadas na configuração e com o Simple Voice Chat no ar (sem ele ninguém grava). */
+	boolean voiceOn() {
+		return config.voiceMessagesEnabled && VoiceStatus.serverReady();
+	}
+
+	/** O celular deste jogador conhece mensagens de voz (1.7)? Offline = não importa (nada é enviado a ele). */
+	private boolean knowsVoice(UUID viewer) {
+		PhonePlayer online = server.player(viewer);
+		return online != null && online.canSend(PhonePayloads.VoiceMeta.TYPE);
+	}
+
+	/** A disponibilidade das mensagens de voz no último tick (para avisar os celulares quando o SVC sobe ou cai). */
+	private boolean lastVoiceOn;
+
+	/** A cada tick: o SVC subiu ou caiu, todos recebem as regras de novo. */
+	private void tickVoiceInfo() {
+		boolean on = voiceOn();
+		if (on != lastVoiceOn) {
+			lastVoiceOn = on;
+			for (PhonePlayer player : server.players()) {
+				sendVoiceInfo(player);
+			}
+		}
+	}
+
+	/** As regras das mensagens de voz, na entrada e quando a disponibilidade muda ({@link #tickVoiceInfo}). */
+	void sendVoiceInfo(PhonePlayer player) {
+		send(player, new PhonePayloads.VoiceInfo(voiceOn(), config.maxVoiceSeconds));
+	}
+
+	private void onVoiceUploadBegin(PhonePlayer player, PhonePayloads.VoiceUploadBegin packet) {
+		account(player);
+		Refusal error = voiceUploadBegin(player.getUUID(), packet.token(), packet.size(), packet.conversation());
+		if (error != null) {
+			failUpload(player.getUUID(), packet.token(), error, Math.max(0, packet.size()));
+		}
+	}
+
+	/** Começa o envio de uma mensagem de voz; null = aceito, senão o motivo. As partes chegam pelo mesmo caminho das fotos. */
+	private Refusal voiceUploadBegin(UUID who, int token, int size, long conversationId) {
+		long now = clock.getAsLong();
+		ArrayDeque<Long> attempts = recentVoiceUploads.computeIfAbsent(who, k -> new ArrayDeque<>());
+		while (!attempts.isEmpty() && now - attempts.peekFirst() > UPLOAD_RATE_WINDOW_MS) {
+			attempts.pollFirst();
+		}
+		if (attempts.size() >= VOICE_RATE) {
+			return refusal("handyphone.notice.voice.rate");
+		}
+		attempts.addLast(now);
+		if (!voiceOn()) {
+			return refusal("handyphone.notice.voice.off");
+		}
+		if (isMuted(who)) {
+			return refusal("handyphone.notice.muted_short");
+		}
+		if (memberConversation(who, conversationId) == null) {
+			return refusal("handyphone.notice.voice.gone");
+		}
+		Upload current = uploads.get(who);
+		if (current != null) {
+			if (current.processing || now - current.lastActivity <= UPLOAD_TIMEOUT_MS) {
+				return refusal("handyphone.notice.photo.busy");
+			}
+			uploads.remove(who);
+		}
+		if (size < HpVoice.HEADER_BYTES + HpVoice.WAVE_BARS || size > HpVoice.MAX_BYTES) {
+			return refusal("handyphone.notice.voice.invalid");
+		}
+		Refusal space = voiceSpaceError(who, size);
+		if (space != null) {
+			return space;
+		}
+		long inFlight = 0;
+		for (Upload u : uploads.values()) {
+			if (u.clip || u.voice) {
+				inFlight += u.total;
+			}
+		}
+		if (inFlight + size > CLIP_UPLOADS_MAX_BYTES) {
+			return refusal("handyphone.notice.clip.busy");
+		}
+		Upload upload = new Upload();
+		upload.generation = wipeGeneration.getOrDefault(who, 0);
+		upload.token = token;
+		upload.total = size;
+		upload.voice = true;
+		upload.conversation = conversationId;
+		upload.format = PhotoCodec.FORMAT_VOICE;
+		upload.buffer = new byte[Math.min(size, CLIP_BUFFER_START)];
+		upload.lastActivity = now;
+		upload.started = now;
+		uploads.put(who, upload);
+		return null;
+	}
+
+	/** O resultado de conferir uma mensagem de voz na thread de processamento. */
+	private record CheckedVoice(HpVoice.Info info, int size) {
+	}
+
+	/** Roda na thread de processamento: confere a estrutura ({@link HpVoice#validate}) e a duração, e grava o arquivo. */
+	private void processVoice(UUID who, Upload upload, long id) {
+		CheckedVoice checked = null;
+		Refusal error = null;
+		int maxMs = config.maxVoiceSeconds * 1000 + VOICE_SLACK_MS;
+		try {
+			byte[] bytes = upload.buffer;
+			HpVoice.Info info = HpVoice.validate(bytes);
+			if (info.durationMs() > maxMs) {
+				error = refusal("handyphone.notice.voice.too_long", String.valueOf(config.maxVoiceSeconds));
+			} else {
+				voices.writeFiles(id, PhotoCodec.FORMAT_VOICE, bytes, null);
+				checked = new CheckedVoice(info, bytes.length);
+			}
+		} catch (ClipValidator.ClipException e) {
+			HandyPhoneCore.LOGGER.info("Voice message from {} refused: {}", who, e.getMessage());
+			error = refusal("handyphone.notice.voice.invalid");
+		} catch (IOException e) {
+			HandyPhoneCore.LOGGER.error("Couldn't write voice message {} from {}", id, who, e);
+			error = refusal("handyphone.notice.photo.write");
+		} catch (Throwable e) {
+			HandyPhoneCore.LOGGER.error("Failed to process voice message {} from {}", id, who, e);
+			error = refusal("handyphone.notice.photo.process");
+		}
+		CheckedVoice result = checked;
+		Refusal failure = error;
+		server.execute(() -> finishVoiceUpload(who, upload, id, result, failure));
+	}
+
+	/** De volta à thread do servidor: abre espaço (as mais antigas do remetente expiram), registra e posta a mensagem. */
+	private void finishVoiceUpload(UUID who, Upload upload, long id, CheckedVoice checked, Refusal failure) {
+		if (instance != this || !server.isServerThread()) {
+			if (checked != null) {
+				voices.discardFiles(id, PhotoCodec.FORMAT_VOICE);
+			}
+			return;
+		}
+		uploads.remove(who, upload);
+		if (upload.generation != wipeGeneration.getOrDefault(who, 0)) {
+			if (checked != null) {
+				voices.discardFiles(id, PhotoCodec.FORMAT_VOICE);
+			}
+			return;
+		}
+		Refusal error = failure;
+		Conversation conversation = error == null ? memberConversation(who, upload.conversation) : null;
+		if (error == null && conversation == null) {
+			error = refusal("handyphone.notice.voice.gone");
+		}
+		if (error == null && isMuted(who)) {
+			error = refusal("handyphone.notice.muted_short");
+		}
+		if (error == null) {
+			error = voiceSpaceError(who, checked.size());
+		}
+		if (error == null) {
+			try {
+				HpVoice.Info info = checked.info();
+				PhotoStore.Photo voice = voices.registerVoice(id, who, checked.size(), info.durationMs(),
+					java.util.Base64.getEncoder().encodeToString(info.wave()));
+				// Só depois de a nova estar registrada as antigas expiram (um registro que falha não pode custar áudios).
+				expireVoices(who, voice.id);
+				HandyPhoneCore.LOGGER.info("Voice message {} from {} to conversation {} ({} bytes, {} ms)", voice.id, who, conversation.id, voice.size,
+					info.durationMs());
+				PhonePlayer online = server.player(who);
+				if (online != null) {
+					send(online, new PhonePayloads.UploadResult(upload.token, true, id));
+				}
+				post(conversation, who, "", voice.id, null, null, true);
+				return;
+			} catch (IOException | RuntimeException e) {
+				HandyPhoneCore.LOGGER.error("Couldn't register voice message {} from {}", id, who, e);
+				error = refusal("handyphone.notice.photo.write");
+			}
+		}
+		if (checked != null) {
+			voices.discardFiles(id, PhotoCodec.FORMAT_VOICE);
+		}
+		failUpload(who, upload.token, error);
+	}
+
+	/**
+	 * Espaço para mais {@code size} bytes de mensagem de voz de {@code who}. Null = cabe. A cota é rolante: o que as mais antigas dele
+	 * vão liberar ({@link #expireVoices}) já conta, então quem está na própria cota com o servidor quase cheio não é recusado por isso.
+	 * Também recusa com pouco disco livre (como as fotos e os clipes).
+	 */
+	private Refusal voiceSpaceError(UUID who, long size) {
+		long mine = voices.hiddenBytes(who);
+		long reclaimable = Math.min(mine, Math.max(0, mine + size - config.voiceQuotaBytes()));
+		if (voices.totalBytes() - reclaimable + size > config.voiceTotalBytes()) {
+			return refusal("handyphone.notice.voice.server_full");
+		}
+		try {
+			Files.createDirectories(voices.dir());
+			if (Files.getFileStore(voices.dir()).getUsableSpace() < MIN_FREE_BYTES) {
+				return refusal("handyphone.notice.photo.disk");
+			}
+		} catch (IOException | RuntimeException e) {
+			HandyPhoneCore.LOGGER.warn("Couldn't check the free disk space of {}", voices.dir(), e);
+		}
+		return null;
+	}
+
+	/**
+	 * Cota rolante: enquanto as mensagens de voz de {@code who} passam da cota, a mais antiga dele (nunca a {@code keep}, a que acabou de chegar) expira (sai o arquivo;
+	 * a mensagem fica, como "áudio expirado"). Nunca recusa: quem fala muito só perde as mais antigas.
+	 */
+	private void expireVoices(UUID who, long keep) {
+		long quota = config.voiceQuotaBytes();
+		List<PhotoStore.Photo> mine = voices.all(who);
+		for (int i = mine.size() - 1; i >= 0 && voices.hiddenBytes(who) > quota; i--) {
+			if (mine.get(i).id != keep) {
+				expireVoice(mine.get(i));
+			}
+		}
+	}
+
+	/** Tira uma mensagem de voz do disco e de todas as conversas (as mensagens ficam, marcadas como voz, sem arquivo). */
+	private void expireVoice(PhotoStore.Photo voice) {
+		Map<Long, Integer> refs = photoRefs.remove(voice.id);
+		voices.remove(voice);
+		if (refs == null) {
+			return;
+		}
+		for (long conversationId : refs.keySet()) {
+			Conversation c = conversations.get(conversationId);
+			if (c == null) {
+				continue;
+			}
+			List<StoredMessage> touched = new ArrayList<>();
+			for (StoredMessage m : c.messages) {
+				if (m.voice && m.photo == voice.id) {
+					touched.add(m);
+				}
+			}
+			for (UUID member : c.members) {
+				PhonePlayer online = server.player(member);
+				if (online != null) {
+					sendVoiceMeta(online, c, touched);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Diz ao celular quais destas mensagens são de voz (antes do {@link PhonePayloads.Messages} que as mostra), com a onda e o "ouvida"
+	 * visto por ele; expirada = duração 0 e sem onda. Só a quem conhece o pacote ({@link #send} confere o canal).
+	 */
+	private void sendVoiceMeta(PhonePlayer player, Conversation conversation, java.util.Collection<StoredMessage> messages) {
+		List<PhonePayloads.VoiceEntry> list = new ArrayList<>();
+		for (StoredMessage m : messages) {
+			// Quem não pode ver a mensagem (bloqueou quem mandou, entrou depois por convite) nunca fica sabendo dela, nem quando expira.
+			if (!m.voice || m.photo == 0 || list.size() >= 500 || !visibleTo(conversation, player.getUUID(), m)) {
+				continue;
+			}
+			PhotoStore.Photo voice = voices.get(m.photo);
+			byte[] wave = new byte[0];
+			int duration = 0;
+			if (voice != null) {
+				duration = voice.durationMs == null ? 0 : voice.durationMs;
+				try {
+					wave = voice.wave == null ? new byte[0] : java.util.Base64.getDecoder().decode(voice.wave);
+				} catch (IllegalArgumentException e) {
+					wave = new byte[0];
+				}
+				if (wave.length > PhonePayloads.MAX_WAVE) {
+					wave = new byte[0];
+				}
+			}
+			list.add(new PhonePayloads.VoiceEntry(m.photo, duration, wave, heardFor(player.getUUID(), conversation, m)));
+		}
+		if (!list.isEmpty()) {
+			send(player, new PhonePayloads.VoiceMeta(list));
+		}
+	}
+
+	/**
+	 * "Ouvida", do ponto de vista de quem olha: quem mandou vê que todos os outros membros que podem vê-la ouviram (como o WhatsApp num
+	 * grupo); quem recebeu vê se ele mesmo ouviu.
+	 */
+	private static boolean heardFor(UUID viewer, Conversation conversation, StoredMessage m) {
+		if (m.heard == null || m.heard.isEmpty()) {
+			return false;
+		}
+		if (!viewer.equals(m.sender)) {
+			return m.heard.contains(viewer);
+		}
+		boolean anyone = false;
+		for (UUID member : conversation.members) {
+			if (member.equals(m.sender)) {
+				continue;
+			}
+			if (!visibleTo(conversation, member, m)) {
+				if (m.hiddenFrom != null && m.hiddenFrom.contains(member)) {
+					// Quem bloqueou o remetente nunca ouve: se o grupo ficasse "ouvido por todos" sem ele, o remetente deduziria o bloqueio.
+					return false;
+				}
+				continue;
+			}
+			anyone = true;
+			if (!m.heard.contains(member)) {
+				return false;
+			}
+		}
+		return anyone;
+	}
+
+	/**
+	 * "Digitando" e "gravando áudio" (1.7): repassado na hora, só a quem está na conversa, tem o mod, vê a conversa na lista e não está
+	 * bloqueado em nenhum sentido. Silenciado não digita para ninguém. Nada fica guardado: o celular esquece sozinho sem repetição.
+	 */
+	private void onTyping(PhonePlayer player, PhonePayloads.Typing packet) {
+		UUID who = player.getUUID();
+		Conversation conversation = memberConversation(player, packet.conversation());
+		Account account = data.accounts.get(who);
+		if (conversation == null || account == null || isMuted(who)) {
+			return;
+		}
+		int state = packet.state() == PhonePayloads.TYPING_TEXT || packet.state() == PhonePayloads.TYPING_VOICE ? packet.state()
+			: PhonePayloads.TYPING_NONE;
+		if (state == PhonePayloads.TYPING_VOICE && !voiceOn()) {
+			state = PhonePayloads.TYPING_TEXT;
+		}
+		for (UUID member : conversation.members) {
+			if (member.equals(who) || isBlocked(member, who) || isBlocked(who, member)) {
+				continue;
+			}
+			PhonePlayer target = server.player(member);
+			if (target == null || !target.canSend(PhonePayloads.TypingState.TYPE) || !listedFor(member, conversation)) {
+				continue;
+			}
+			send(target, new PhonePayloads.TypingState(conversation.id, account.number, state));
+		}
+	}
+
+	/**
+	 * O celular ouviu a mensagem de voz {@code seq}: marca e, se mudou o que o remetente vê, avisa o remetente. Se um bloqueou o outro
+	 * (também depois do envio) nada é marcado nem avisado: o "ouvida" mostraria ao remetente que o outro está online e ouvindo.
+	 */
+	private void onVoiceHeard(PhonePlayer player, PhonePayloads.VoiceHeard packet) {
+		UUID who = player.getUUID();
+		Conversation conversation = memberConversation(player, packet.conversation());
+		if (conversation == null) {
+			return;
+		}
+		StoredMessage message = null;
+		for (StoredMessage m : conversation.messages) {
+			if (m.seq == packet.seq()) {
+				message = m;
+				break;
+			}
+		}
+		if (message == null || !message.voice || who.equals(message.sender) || !visibleTo(conversation, who, message)) {
+			return;
+		}
+		if (message.heard != null && message.heard.contains(who)) {
+			return;
+		}
+		if (message.sender != null && (isBlocked(message.sender, who) || isBlocked(who, message.sender))) {
+			return;
+		}
+		boolean before = message.sender != null && heardFor(message.sender, conversation, message);
+		if (message.heard == null) {
+			message.heard = new ArrayList<>();
+		}
+		message.heard.add(who);
+		dirtyConversations.add(conversation.id);
+		sendVoiceMeta(player, conversation, List.of(message));
+		PhonePlayer sender = message.sender != null ? server.player(message.sender) : null;
+		if (sender != null && !before && heardFor(message.sender, conversation, message)) {
+			sendVoiceMeta(sender, conversation, List.of(message));
+		}
+	}
+
+	/** O arquivo de uma mensagem de voz, em partes, para quem pode ouvi-la (mesmo orçamento de bytes das fotos). */
+	private void onVoiceGet(PhonePlayer player, PhonePayloads.VoiceGet packet) {
+		PhotoStore.Photo voice = voices.get(packet.id());
+		if (voice == null || !canView(player.getUUID(), voice)) {
+			send(player, new PhonePayloads.PhotoUnavailable(packet.id(), false, false));
+			return;
+		}
+		if (!downloadBuckets.computeIfAbsent(player.getUUID(), k -> new Bucket()).take(voice.size)) {
+			send(player, new PhonePayloads.PhotoUnavailable(packet.id(), false, true));
+			return;
+		}
+		byte[] bytes;
+		try {
+			bytes = voices.read(voice, false);
+		} catch (IOException e) {
+			HandyPhoneCore.LOGGER.warn("Couldn't read voice message {}", voice.id, e);
+			send(player, new PhonePayloads.PhotoUnavailable(packet.id(), false, false));
+			return;
+		}
+		int count = (bytes.length + PhonePayloads.MAX_CHUNK - 1) / PhonePayloads.MAX_CHUNK;
+		for (int i = 0; i < count; i++) {
+			int from = i * PhonePayloads.MAX_CHUNK, to = Math.min(bytes.length, from + PhonePayloads.MAX_CHUNK);
+			send(player, new PhonePayloads.VoiceData(voice.id, i, count, java.util.Arrays.copyOfRange(bytes, from, to)));
+		}
+	}
+
+	/** Como {@link #sendLastClips}, para a lista dizer "Mensagem de voz" (1.7). */
+	private void sendLastVoices(PhonePlayer player, java.util.Collection<Conversation> list) {
+		if (!player.canSend(PhonePayloads.ConvLastVoices.TYPE)) {
+			return;
+		}
+		UUID who = player.getUUID();
+		List<PhonePayloads.LastClip> found = new ArrayList<>();
+		for (Conversation c : list) {
+			StoredMessage last = lastVisible(who, c);
+			if (last != null && last.voice) {
+				found.add(new PhonePayloads.LastClip(c.id, c.lastSeq));
+			}
+		}
+		if (!found.isEmpty()) {
+			send(player, new PhonePayloads.ConvLastVoices(found));
+		}
+	}
+
+	/** Só para os testes: o caminho inteiro de um envio de voz (começo, partes, fim), como o celular faz. */
+	public static String testVoiceUpload(UUID who, int token, long conversation, byte[] file) {
+		PhoneService service = instance;
+		Refusal error = service.voiceUploadBegin(who, token, file.length, conversation);
+		if (error != null) {
+			return error.key();
+		}
+		for (int i = 0, index = 0; i < file.length; i += PhonePayloads.MAX_CHUNK, index++) {
+			error = service.uploadChunk(who, index, java.util.Arrays.copyOfRange(file, i, Math.min(file.length, i + PhonePayloads.MAX_CHUNK)));
+			if (error != null) {
+				return error.key();
+			}
+		}
+		error = service.endUpload(who, token);
+		return error == null ? null : error.key();
 	}
 
 	/**
@@ -3526,6 +4038,7 @@ public final class PhoneService {
 		service.data = new AccountsFile();
 		service.photos = new PhotoStore(service.dir);
 		service.clips = new PhotoStore(service.dir, "clips");
+		service.voices = new PhotoStore(service.dir, "voice");
 		service.feed = new FeedService(service);
 		service.avatars = new AvatarService(service);
 		service.load();
@@ -3879,6 +4392,12 @@ public final class PhoneService {
 				"doComputador", clip.imported, "apagadoPeloDono", clip.hidden));
 		}
 		proof.put("clipes", clipLog);
+		List<PhotoStore.Photo> voiceList = voices.all(target);
+		List<Object> voiceLog = new ArrayList<>();
+		for (PhotoStore.Photo voice : voiceList) {
+			voiceLog.add(Map.of("id", voice.id, "hora", voice.time, "bytes", voice.size, "ms", voice.durationMs == null ? 0 : voice.durationMs));
+		}
+		proof.put("mensagensDeVoz", voiceLog);
 		proof.put("scrollIn", feed.proofOf(target));
 		try {
 			Files.createDirectories(archive);
@@ -3892,6 +4411,9 @@ public final class PhoneService {
 			}
 			for (PhotoStore.Photo clip : clipGallery) {
 				clips.copyTo(clip, archive.resolve("clipes"));
+			}
+			for (PhotoStore.Photo voice : voiceList) {
+				voices.copyTo(voice, archive.resolve("voz"));
 			}
 			avatars.archive(target, archive.resolve("fotos-de-perfil"));
 		} catch (IOException | RuntimeException e) {
@@ -3927,6 +4449,13 @@ public final class PhoneService {
 			feed.photoRemoved(clip.id);
 			clips.remove(clip);
 			photoRefs.remove(clip.id);
+		}
+		// As mensagens de voz dele saíram junto com as mensagens; sobra alguma num grupo apagado ou ainda referenciada: sai também.
+		for (PhotoStore.Photo voice : voiceList) {
+			if (voices.get(voice.id) != null) {
+				voices.remove(voice);
+				photoRefs.remove(voice.id);
+			}
 		}
 		int places = account.places.size();
 		account.places.clear();
@@ -4161,6 +4690,7 @@ public final class PhoneService {
 		inviteSends.entrySet().removeIf(e -> e.getValue().isEmpty() || now - e.getValue().peekLast() > 3_600_000L);
 		invitePairs.entrySet().removeIf(e -> e.getValue().isEmpty() || now - e.getValue().peekLast() > INVITE_PAIR_WINDOW_MS);
 		renames.entrySet().removeIf(e -> e.getValue().isEmpty() || now - e.getValue().peekLast() > 3_600_000L);
+		recentVoiceUploads.entrySet().removeIf(e -> e.getValue().isEmpty() || now - e.getValue().peekLast() > UPLOAD_RATE_WINDOW_MS);
 		newNumbers.entrySet().removeIf(e -> {
 			e.getValue().values().removeIf(time -> now - time > NEW_NUMBERS_WINDOW_MS);
 			return e.getValue().isEmpty() && online(e.getKey()) == null;
@@ -4303,6 +4833,11 @@ public final class PhoneService {
 		} catch (RuntimeException e) {
 			HandyPhoneCore.LOGGER.error("HandyPhone: couldn't load the video clips from {}; conversations and accounts carry on", dir, e);
 		}
+		try {
+			voices.load();
+		} catch (RuntimeException e) {
+			HandyPhoneCore.LOGGER.error("HandyPhone: couldn't load the voice messages from {}; conversations and accounts carry on", dir, e);
+		}
 		data.nextPhotoId = peekMediaId();
 
 		loadConversations();
@@ -4319,6 +4854,11 @@ public final class PhoneService {
 			for (PhotoStore.Photo clip : clips.hiddenPhotos()) {
 				if (!photoRefs.containsKey(clip.id)) {
 					clips.remove(clip);
+				}
+			}
+			for (PhotoStore.Photo voice : voices.hiddenPhotos()) {
+				if (!photoRefs.containsKey(voice.id)) {
+					voices.remove(voice);
 				}
 			}
 		}
@@ -4570,6 +5110,7 @@ public final class PhoneService {
 		// Só agora os arquivos de fotos apagadas saem do disco (o índice de fotos já foi gravado, ao apagar).
 		photos.flushDeletes();
 		clips.flushDeletes();
+		voices.flushDeletes();
 	}
 
 	/** Grava (na ordem) o que foi serializado e apaga os arquivos das conversas apagadas; devolve o que não deu certo. */

@@ -25,6 +25,7 @@ public abstract class ClipSoundEngineMixin {
 	private void handyphone$recordPlay(SoundInstance instance, CallbackInfoReturnable<SoundEngine.PlayResult> ci, @Local ChannelAccess.ChannelHandle handle) {
 		handle.execute(channel -> {
 			ClipAudioOut.onChannel(instance, channel);
+			dev.migzu.handyphone.client.clip.MusicAudioOut.onChannel(instance, channel);
 			ClipSounds.onPlay(instance, channel);
 		});
 	}

@@ -143,6 +143,11 @@ public final class PhoneHandRenderer {
 		float height = mix(IDLE[6], RAISED[6], EXPANDED[6], r, e);
 
 		poseStack.translate(x, y, z);
+		// Modo Vibrar (1.7): o aparelho treme um pouco numa notificação ou com uma ligação tocando.
+		float[] vibration = ctrl.os.vibrationOffset();
+		if (vibration[0] != 0f || vibration[1] != 0f) {
+			poseStack.translate(vibration[0], vibration[1], 0f);
+		}
 		poseStack.mulPose(Axis.YP.rotationDegrees(rotY));
 		poseStack.mulPose(Axis.XP.rotationDegrees(rotX));
 		poseStack.mulPose(Axis.ZP.rotationDegrees(rotZ));
@@ -166,7 +171,7 @@ public final class PhoneHandRenderer {
 
 		// A pilha de poses da mão ainda não inclui a rotação da câmera; as normais precisam dela.
 		Matrix3f viewNormal = new Matrix3f(viewRot);
-		submitBody(poseStack, buffers, viewNormal, lightCoords);
+		submitBody(poseStack, buffers, viewNormal, lightCoords, PhoneSide.keys(ctrl));
 		float hw = ASPECT / 2f;
 		submitVideo(buffers, poseStack, ctrl.display, hw);
 		submitScreen(poseStack, buffers, PhoneDisplay.SCREEN_TEXTURE);
@@ -184,6 +189,8 @@ public final class PhoneHandRenderer {
 		if (cursor != null) {
 			submitCursor(buffers, poseStack, cursor, hw);
 		}
+		// Fora da tela (1.7): indicador de volume e cartão "tocando agora", depois do cursor (a ordem aqui é a das chamadas).
+		PhoneSide.submit(buffers, poseStack, ctrl, pullProgress, m);
 		poseStack.popPose();
 	}
 
@@ -200,12 +207,26 @@ public final class PhoneHandRenderer {
 
 	/** Corpo e traseira do aparelho. */
 	static void submitBody(PoseStack poseStack, MultiBufferSource buffers, Matrix3f viewNormal, int lightCoords) {
+		submitBody(poseStack, buffers, viewNormal, lightCoords, null);
+	}
+
+	/** {@code keys}: as teclas de volume vivas (1.7, cor do tema, afundando ao clicar) no lugar das paradas da malha; null = as da malha. */
+	static void submitBody(PoseStack poseStack, MultiBufferSource buffers, Matrix3f viewNormal, int lightCoords, java.util.List<PhoneMesh.Part> keys) {
 		// Corpo: malha sólida, sombreada pela normal de cada vértice.
 		{
 			PoseStack.Pose pose = poseStack.last();
 			VertexConsumer buffer = buffers.getBuffer(RenderType.text(PhoneDisplay.BODY_TEXTURE));
-			for (PhoneMesh.Part part : MESH.parts) {
+			for (int i = 0; i < MESH.parts.size(); i++) {
+				if (keys != null && i >= MESH.volumeFrom && i < MESH.volumeTo) {
+					continue;
+				}
+				PhoneMesh.Part part = MESH.parts.get(i);
 				solid(viewNormal, pose, buffer, part.quads(), part.color(), lightCoords);
+			}
+			if (keys != null) {
+				for (PhoneMesh.Part part : keys) {
+					solid(viewNormal, pose, buffer, part.quads(), part.color(), lightCoords);
+				}
 			}
 		}
 		float hw = ASPECT / 2f;

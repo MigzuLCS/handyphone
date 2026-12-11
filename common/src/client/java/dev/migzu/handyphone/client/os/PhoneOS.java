@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import dev.migzu.handyphone.net.PhonePayloads;
 import dev.migzu.handyphone.photo.PhotoCodec;
 
 /**
@@ -69,17 +70,108 @@ public final class PhoneOS {
 		new App("settings", "handyphone.app.settings", new Color(0xB0BEC5), new Color(0x546E7A), false),
 		new App("about", "handyphone.app.about", new Color(0xB388FF), new Color(0x5E35B1), false),
 		new App("feed", "handyphone.app.feed", new Color(0xFF7B72), new Color(0xD32F2F), false),
+		new App("weather", "handyphone.app.weather", new Color(0x8FD3FF), new Color(0x3F6FD8), false),
+		new App("music", "handyphone.app.music", new Color(0x64E3C8), new Color(0x0E8C7A), false),
 		new App("phone", "handyphone.app.phone", new Color(0x69F0AE), new Color(0x00A152), true),
 		new App("messages", "handyphone.app.messages", new Color(0x7CF07A), new Color(0x1FAF38), true),
 		new App("camera", "handyphone.app.camera", new Color(0xE0E0E0), new Color(0x8E8E93), true),
 		new App("gallery", "handyphone.app.gallery", new Color(0xFF8A80), new Color(0xD81B60), true)
 	);
 
-	/** Os apps à vista na tela inicial (o índice de {@link #openApp} é nesta lista). Só muda por {@link #updateApps}. */
-	List<App> apps = visibleApps(false);
+	/** Todos os apps disponíveis (em todas as páginas da tela inicial). */
+	private List<App> allApps = visibleApps(false, false);
+	/** A página da tela inicial à vista. */
+	int homePage;
+	/** Os apps à vista na tela inicial: os da página atual + o dock (o índice de {@link #openApp} é nesta lista). */
+	List<App> apps = pageApps(allApps, 0, 16);
 
-	private static List<App> visibleApps(boolean feed) {
-		return ALL_APPS.stream().filter(a -> feed || !a.id().equals("feed")).toList();
+	private static List<App> pageApps(List<App> all, int page, int perPage) {
+		List<App> out = new ArrayList<>();
+		int grid = 0;
+		for (App a : all) {
+			if (a.dock()) {
+				out.add(a);
+			} else {
+				if (grid / perPage == page) {
+					out.add(a);
+				}
+				grid++;
+			}
+		}
+		return List.copyOf(out);
+	}
+
+	/** Todos os apps disponíveis, de todas as páginas. */
+	List<App> allApps() {
+		return allApps;
+	}
+
+	/** Quantas páginas a tela inicial tem. */
+	public int homePages() {
+		long grid = allApps.stream().filter(a -> !a.dock()).count();
+		int per = theme.pageGrid();
+		return (int) Math.max(1, (grid + per - 1) / per);
+	}
+
+	/** A página onde o app está (o dock está em todas: a atual); -1 se o app não existe. */
+	private int pageOf(String appId) {
+		int grid = 0;
+		for (App a : allApps) {
+			if (a.id().equals(appId)) {
+				return a.dock() ? homePage : grid / theme.pageGrid();
+			}
+			if (!a.dock()) {
+				grid++;
+			}
+		}
+		return -1;
+	}
+
+	/** Refaz os apps à vista (página ou lista mudou), mantendo o app aberto pelo id. */
+	private void rebuildApps(boolean closeMissing) {
+		homePage = Math.max(0, Math.min(homePage, homePages() - 1));
+		List<App> next = pageApps(allApps, homePage, theme.pageGrid());
+		if (next.equals(apps)) {
+			return;
+		}
+		String open = openApp >= 0 ? apps.get(openApp).id() : null;
+		apps = next;
+		openApp = -1;
+		if (open != null) {
+			for (int i = 0; i < apps.size(); i++) {
+				if (apps.get(i).id().equals(open)) {
+					openApp = i;
+				}
+			}
+			if (openApp < 0 && closeMissing) {
+				appOpen.snap(0);
+				modal = null;
+			}
+		}
+		for (Spring sp : press) {
+			if (sp != null) {
+				sp.snap(0);
+			}
+		}
+		homeFocus = null;
+		pressedIcon = -1;
+		dirty = true;
+	}
+
+	/** Vai para uma página da tela inicial (roda, arrastar, bolinhas). false se não mudou. */
+	public boolean showHomePage(int page) {
+		int p = Math.max(0, Math.min(page, homePages() - 1));
+		if (p == homePage || isAppOpen()) {
+			return false;
+		}
+		homePage = p;
+		rebuildApps(true);
+		playSound(PhoneSound.SCROLL_TICK);
+		return true;
+	}
+
+	private static List<App> visibleApps(boolean feed, boolean weather) {
+		return ALL_APPS.stream().filter(a -> (feed || !a.id().equals("feed")) && (weather || !a.id().equals("weather"))).toList();
 	}
 
 	private final MessagesApp messages = new MessagesApp();
@@ -88,6 +180,7 @@ public final class PhoneOS {
 	private final FeedApp feed = new FeedApp();
 	private final MapApp map = new MapApp();
 	private final PhoneApp phone = new PhoneApp();
+	private final WeatherApp weatherApp = new WeatherApp();
 	/** A tela da ligação (sobre tudo, menos o aviso) e a barra verde de quando ela está minimizada. */
 	private final CallScreen callScreen = new CallScreen();
 	private boolean pressedCall;
@@ -99,9 +192,10 @@ public final class PhoneOS {
 	private boolean pressedWelcome;
 	private long pressedCallId;
 	/** Apps que já têm conteúdo de verdade; os outros mostram "Em breve". */
-	private final Map<String, AppContent> contents = Map.of(
-		"settings", new SettingsApp(), "messages", messages, "contacts", contacts, "camera", new CameraApp(), "gallery", gallery, "map", map,
-		"phone", phone, "about", new AboutApp(), "feed", feed
+	private final Map<String, AppContent> contents = Map.ofEntries(
+		Map.entry("settings", new SettingsApp()), Map.entry("messages", messages), Map.entry("contacts", contacts), Map.entry("camera", new CameraApp()),
+		Map.entry("gallery", gallery), Map.entry("map", map), Map.entry("phone", phone), Map.entry("about", new AboutApp()), Map.entry("feed", feed),
+		Map.entry("weather", weatherApp), Map.entry("music", new MusicApp())
 	);
 
 	/** Reduzir e comprimir imagem custa CPU: nunca na thread de desenho nem na do jogo. */
@@ -215,11 +309,13 @@ public final class PhoneOS {
 	private boolean pressedBanner;
 
 	private int pressedIcon = -1;
+	/** O dedo apertou o relógio da tela inicial (abre o Clima ao soltar em cima). */
+	private boolean pressedClock;
 	private boolean pressedHomeBar;
 	private boolean pressedPhysicalHome;
 	private boolean pressedContent;
 	private boolean awake;
-	private boolean dirty = true;
+	private volatile boolean dirty = true;
 	private boolean caretOn;
 	private double lastScrollSoundTime = -1;
 	/** Rolagem da roda ainda por entregar ao app, em cliques; sai aos poucos em {@link #step} para a lista deslizar. */
@@ -414,6 +510,10 @@ public final class PhoneOS {
 		}
 		this.awake = awake;
 		unlock.target = awake ? 1 : 0;
+		if (awake) {
+			// Celular puxado: o clima pode ter mudado com ele guardado (outra dimensão, outro bioma); pede no próximo passo.
+			weatherAskedAt = Long.MIN_VALUE / 2;
+		}
 		playSound(awake ? PhoneSound.SCREEN_ON : PhoneSound.SCREEN_OFF);
 		if (!awake) {
 			releasePointer();
@@ -497,7 +597,34 @@ public final class PhoneOS {
 
 	/** Conteúdo do app aberto, ou null (tela inicial ou app ainda sem conteúdo). */
 	AppContent content() {
+		if (still && isAppOpen() && stillActivity != PhonePayloads.ACTIVITY_HOME) {
+			return stillContent;
+		}
 		return isAppOpen() ? contents.get(apps.get(openApp).id()) : null;
+	}
+
+	/**
+	 * O que a tela mostra agora, para os outros verem (1.7, Ajustes > Privacidade > "O que faço"): ligação na tela, câmera (gravando ou não),
+	 * mensagens ou mapa; o resto (tela inicial, outros apps, boas-vindas) é a tela inicial. Quem chama segura a trava.
+	 */
+	public int activity() {
+		if (!awake) {
+			return PhonePayloads.ACTIVITY_HOME;
+		}
+		if (data.call.state != PhoneData.CALL_NONE && callScreenVisible()) {
+			return PhonePayloads.ACTIVITY_CALL;
+		}
+		// O alvo, não a animação: com o celular fora da vista (F5) a tela não é desenhada e a animação fica parada.
+		if (welcomeOpen || !isAppOpen()) {
+			return PhonePayloads.ACTIVITY_HOME;
+		}
+		return switch (openAppId()) {
+			case "camera" -> recording() ? PhonePayloads.ACTIVITY_RECORDING : PhonePayloads.ACTIVITY_CAMERA;
+			case "messages" -> PhonePayloads.ACTIVITY_MESSAGES;
+			case "map" -> PhonePayloads.ACTIVITY_MAP;
+			case "feed" -> PhonePayloads.ACTIVITY_FEED;
+			default -> PhonePayloads.ACTIVITY_HOME;
+		};
 	}
 
 	/** Botão "voltar"/início. Retorna false se já estava na tela inicial. */
@@ -543,6 +670,11 @@ public final class PhoneOS {
 
 	/** Abre um app direto, sem a animação de abertura (usado para ir de um app a outro). */
 	void launch(String appId) {
+		int page = pageOf(appId);
+		if (page >= 0 && page != homePage) {
+			homePage = page;
+			rebuildApps(false);
+		}
 		for (int i = 0; i < apps.size(); i++) {
 			if (apps.get(i).id().equals(appId)) {
 				boolean changing = !isAppOpen() || openApp != i;
@@ -554,7 +686,7 @@ public final class PhoneOS {
 				}
 				AppContent content = contents.get(appId);
 				// Destaque da roda: o app recomeça do jeito de sempre e a tela inicial volta para o ícone dele.
-				homeFocus = "icon:" + i;
+				homeFocus = "icon:" + appId;
 				focusTrail.removeIf(e -> e.getKey() == content);
 				seenApp(appId);
 				if (content != null) {
@@ -804,6 +936,7 @@ public final class PhoneOS {
 			if (candidate.id().equals(id) && candidate != theme) {
 				theme.releaseCaches();
 				theme = candidate;
+				rebuildApps(false);
 				dirty = true;
 				return true;
 			}
@@ -948,10 +1081,25 @@ public final class PhoneOS {
 		settings.setCallsSeenAt(s.callsSeenAt());
 		// Estes não eram lidos do arquivo (desde a 1.3 voltavam ao padrão ao abrir o jogo).
 		settings.setShowToOthers(s.showToOthers());
+		settings.setShowActivity(s.showActivity());
+		settings.setShowNumber(s.showNumber());
 		settings.setLocalCopies(s.localCopies());
 		settings.setLocalPhotosMb(s.localPhotosMb());
 		settings.setCameraGrid(s.cameraGrid());
 		settings.setCameraTimer(s.cameraTimer());
+		settings.setVoicePublic(s.voicePublic());
+		settings.setVoiceSpeed(s.voiceSpeed());
+		settings.setSoundMode(s.soundMode());
+		settings.setRingtone(knownTone(s.ringtone()));
+		settings.setMessageTone(knownTone(s.messageTone()));
+		settings.setContactTones(s.contactTones());
+		settings.setMediaVolume(s.mediaVolume());
+		settings.setMusicShuffle(s.musicShuffle());
+		settings.setMusicRepeat(s.musicRepeat());
+		music.setShuffle(s.musicShuffle());
+		music.setRepeat(s.musicRepeat());
+		music.out().setVolume(s.mediaVolume() / 100f);
+		publishRing();
 		dirty = true;
 	}
 
@@ -960,6 +1108,7 @@ public final class PhoneOS {
 		if (!change.test(settings)) {
 			return false;
 		}
+		publishRing();
 		dirty = true;
 		settingsListener.run();
 		return true;
@@ -985,6 +1134,11 @@ public final class PhoneOS {
 	}
 
 	/** Ajustes > Privacidade > Mostrar o celular aos outros. */
+	/** Ajustes > Privacidade (1.7): {@link PhoneSettings#VIEW_HIDDEN}, {@code VIEW_PHONE} ou {@code VIEW_ACTIVITY}. */
+	public void setOthersView(int view) {
+		changeSettings(s -> s.setOthersView(view));
+	}
+
 	public void setShowToOthers(boolean show) {
 		changeSettings(s -> s.setShowToOthers(show));
 	}
@@ -1014,6 +1168,20 @@ public final class PhoneOS {
 		if ((sound.group() == PhoneSound.Group.UI || sound.group() == PhoneSound.Group.NOTIFICATION) && !settings.uiSounds()) {
 			return;
 		}
+		if (sound == PhoneSound.NOTIFICATION || sound == PhoneSound.NOTIFICATION_GROUP || sound == PhoneSound.RINGTONE) {
+			// Modo do celular (1.7): vibrar treme o aparelho no lugar do som; silencioso não faz nada.
+			if (settings.soundMode() == PhoneSettings.MODE_VIBRATE) {
+				vibrate(450);
+				return;
+			}
+			if (settings.soundMode() == PhoneSettings.MODE_SILENT) {
+				return;
+			}
+			if (sound != PhoneSound.RINGTONE) {
+				playMessageTone(sound);
+				return;
+			}
+		}
 		soundListener.accept(sound);
 	}
 
@@ -1029,6 +1197,26 @@ public final class PhoneOS {
 	}
 
 	/** Centro do ícone de um app na tela inicial, em coordenadas da face. */
+	/** O clima recebido do servidor (para os testes de jogo): as marcas {@code PhonePayloads.WEATHER_*}. */
+	public int weatherFlags() {
+		return data.weatherFlags;
+	}
+
+	/** O relógio da chuva recebido (-1 sem previsão) e se a previsão já foi calculada (para os testes de jogo). */
+	public int weatherRainTime() {
+		return data.weatherRain;
+	}
+
+	public boolean weatherForecastReady() {
+		return data.forecast != null;
+	}
+
+	/** Centro do relógio da tela inicial (tocar abre o Clima), ou null se o tema não tem (para os testes de jogo). */
+	public float[] clockCenter() {
+		float[] b = theme.clockBox(this);
+		return b == null ? null : new float[] {b[0] + b[2] / 2f, b[1] + b[3] / 2f};
+	}
+
 	public float[] iconCenter(String appId) {
 		for (int i = 0; i < apps.size(); i++) {
 			if (apps.get(i).id().equals(appId)) {
@@ -1101,6 +1289,9 @@ public final class PhoneOS {
 		stepCountdown();
 		stepRecording();
 		stepClip();
+		stepVoice();
+		stepTyping();
+		stepWeather();
 		stepExport();
 		stepWallpaper();
 		expireCall();
@@ -1196,6 +1387,17 @@ public final class PhoneOS {
 		data.clips.clear();
 		data.clipMeta.clear();
 		data.lastClips.clear();
+		data.voiceEnabled = false;
+		data.voiceMeta.clear();
+		data.typing.clear();
+		typingSentConv = -1;
+		typingSentState = 0;
+		data.lastVoices.clear();
+		voiceCancel();
+		closeVoice();
+		voicePcm.clear();
+		voiceUploadsInFlight = 0;
+		voiceEpoch++;
 		cameraVideo = false;
 		closeClip();
 		clipFiles.clear();
@@ -1251,6 +1453,7 @@ public final class PhoneOS {
 		data.photoInfo.clear();
 		infoAsked.clear();
 		clearFeed();
+		clearWeather();
 		dirty = true;
 	}
 
@@ -1382,6 +1585,9 @@ public final class PhoneOS {
 			if (c.messages.isEmpty() || m.seq() > c.messages.get(c.messages.size() - 1).seq()) {
 				c.messages.add(m);
 				newest = m;
+				if (!history) {
+					clearTyping(conversation, m.sender());
+				}
 			}
 		}
 		// Um servidor hostil (o cliente entra em qualquer servidor) não pode fazer a lista crescer sem teto: guarda só as mais recentes.
@@ -1411,7 +1617,7 @@ public final class PhoneOS {
 			playSound(PhoneSound.MESSAGE_RECEIVED);
 			return false;
 		}
-		notify(data.titleOf(c), (c.group ? data.displayName(newest.sender()) + ": " : "") + newest.preview(data.clip(newest.photo()) != null), conversation);
+		notify(data.titleOf(c), (c.group ? data.displayName(newest.sender()) + ": " : "") + (data.voice(newest.photo()) != null ? Lang.t("handyphone.preview.voice") : newest.preview(data.clip(newest.photo()) != null)), conversation);
 		return true;
 	}
 
@@ -1488,6 +1694,14 @@ public final class PhoneOS {
 	/** Há foto sendo reduzida, enviada ou esperando resposta do servidor. */
 	public boolean photosBusy() {
 		return photoJobs > 0 || uploadsInFlight > 0;
+	}
+
+	/**
+	 * O próprio número como aparece na tela (1.7): formatado, ou com os dígitos trocados por bolinhas enquanto escondido (Contatos, olho).
+	 */
+	String shownNumber() {
+		String formatted = PhoneData.formatNumber(data.number);
+		return settings.showNumber() ? formatted : formatted.replaceAll("[0-9]", "•");
 	}
 
 	/** Número de telefone do jogador (só dígitos), ou vazio se o servidor ainda não respondeu. */
@@ -2156,6 +2370,499 @@ public final class PhoneOS {
 		}
 	}
 
+	// ------------------------------------------------------------------ mensagens de voz (1.7)
+
+	/** O som das mensagens de voz (do lado do jogo); sem jogo, nenhum. */
+	private VoiceAudio voiceAudio = VoiceAudio.NONE;
+	/** Conversa em que se grava agora, ou −1. */
+	private long voiceConv = -1;
+	private double voiceStartedAt;
+	private int voiceUploadsInFlight, voiceJobs;
+	/**
+	 * Sobe a cada {@link #clearData} (saiu ou trocou de servidor). O que a thread de voz estava codificando ou decodificando e termina
+	 * depois disso é de outro servidor: não vai para a conversa nem para o cache do novo.
+	 */
+	private volatile int voiceEpoch;
+	private double voiceLastDraw;
+	/** A mensagem de voz aberta (só uma toca por vez). */
+	private VoicePlay voicePlay;
+	/** As últimas mensagens decodificadas (até 6, ~5,8 MB por minuto de som): tocar de novo não baixa nem decodifica. */
+	private final java.util.LinkedHashMap<Long, short[]> voicePcm = new java.util.LinkedHashMap<>(8, 0.75f, true) {
+		@Override
+		protected boolean removeEldestEntry(java.util.Map.Entry<Long, short[]> eldest) {
+			return size() > 6;
+		}
+	};
+	private static final java.util.concurrent.ExecutorService VOICE_WORKER = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "HandyPhone-Voice");
+		t.setDaemon(true);
+		return t;
+	});
+
+	/** Uma mensagem de voz aberta: baixando, tocando ou parada num ponto. */
+	static final class VoicePlay {
+		enum State { LOADING, PLAYING, PAUSED, ERROR }
+
+		final long id, conversation;
+		final int seq;
+		State state = State.LOADING;
+		short[] pcm;
+		long positionMs, startPositionMs;
+		double startedAt;
+		float speed = 1f;
+		boolean audio;
+		/** Sobe a cada começo de áudio: o som acelerado que ficou pronto depois de outro pedido não toca. */
+		int audioGeneration;
+
+		VoicePlay(long id, long conversation, int seq) {
+			this.id = id;
+			this.conversation = conversation;
+			this.seq = seq;
+		}
+
+		long durationMs() {
+			return pcm == null ? 0 : pcm.length / 48;
+		}
+	}
+
+	public void setVoiceAudio(VoiceAudio audio) {
+		this.voiceAudio = audio == null ? VoiceAudio.NONE : audio;
+	}
+
+	/** O servidor disse se aceita mensagens de voz e por quanto tempo. */
+	public void applyVoiceInfo(boolean enabled, int maxSeconds) {
+		data.voiceEnabled = enabled;
+		data.voiceMaxSeconds = Math.max(1, maxSeconds);
+		if (!enabled) {
+			voiceCancel();
+		}
+		dirty = true;
+	}
+
+	/** Dados de mensagens de voz vistas nas conversas (duração, onda, ouvida). Duração 0 = expirou. */
+	public void applyVoiceMeta(Map<Long, PhoneData.VoiceNote> notes) {
+		data.voiceMeta.putAll(notes);
+		for (Map.Entry<Long, PhoneData.VoiceNote> e : notes.entrySet()) {
+			if (e.getValue().expired()) {
+				voicePcm.remove(e.getKey());
+				if (voicePlay != null && voicePlay.id == e.getKey()) {
+					closeVoice();
+				}
+			}
+		}
+		dirty = true;
+	}
+
+	public void applyLastVoices(Map<Long, Integer> voices) {
+		if (data.lastVoices.size() > 1000) {
+			data.lastVoices.clear();
+		}
+		data.lastVoices.putAll(voices);
+		dirty = true;
+	}
+
+	/** O servidor respondeu a um envio de voz. */
+	public void applyVoiceUploadResult(boolean ok) {
+		voiceUploadsInFlight = Math.max(0, voiceUploadsInFlight - 1);
+		dirty = true;
+	}
+
+	/** Por que não dá para gravar agora (chave de idioma), ou null. */
+	String voiceBlocked() {
+		if (!data.voiceEnabled) {
+			return "handyphone.voice.unavailable";
+		}
+		VoiceMic.Status st = VoiceMic.status();
+		if (!st.present()) {
+			return "handyphone.voice.need_svc";
+		}
+		if (st.disabled()) {
+			return "handyphone.voice.svc_off";
+		}
+		return null;
+	}
+
+	boolean voiceRecording() {
+		return voiceConv >= 0;
+	}
+
+	long voiceRecordingConversation() {
+		return voiceConv;
+	}
+
+	double voiceRecordSeconds() {
+		return voiceConv >= 0 ? time - voiceStartedAt : 0;
+	}
+
+	/** Começa a gravar para uma conversa; false (com aviso) se não dá. */
+	boolean voiceStart(long conversation) {
+		String blocked = voiceBlocked();
+		if (blocked != null) {
+			voiceNotice(Lang.t(blocked));
+			return false;
+		}
+		closeVoice();
+		VoiceMic.setPublic(settings.voicePublic());
+		VoiceMic.start(data.voiceMaxSeconds);
+		voiceConv = conversation;
+		voiceStartedAt = time;
+		playSound(PhoneSound.BUTTON);
+		dirty = true;
+		return true;
+	}
+
+	void voiceCancel() {
+		if (voiceConv >= 0) {
+			VoiceMic.cancel();
+			voiceConv = -1;
+			dirty = true;
+		}
+	}
+
+	/** Para de gravar e manda (codifica numa thread própria). */
+	void voiceSend() {
+		long conversation = voiceConv;
+		if (conversation < 0) {
+			return;
+		}
+		voiceConv = -1;
+		short[] pcm = VoiceMic.stop();
+		dirty = true;
+		if (pcm == null || pcm.length < 48 * 500) {
+			voiceNotice(Lang.t(pcm != null && pcm.length > 0 || VoiceMic.anyAudio() ? "handyphone.voice.too_short" : voiceSilentKey()));
+			return;
+		}
+		voiceJobs++;
+		playSound(PhoneSound.MESSAGE_SENT);
+		int epoch = voiceEpoch;
+		VOICE_WORKER.execute(() -> {
+			byte[] file;
+			try {
+				file = VoiceCodec.encode(pcm);
+			} catch (Exception | LinkageError e) {
+				file = null;
+			}
+			byte[] done = file;
+			synchronized (PhoneOS.this) {
+				voiceJobs = Math.max(0, voiceJobs - 1);
+				if (epoch != voiceEpoch) {
+					// Trocou de servidor enquanto codificava: a gravação era de outro lugar.
+					dirty = true;
+					return;
+				}
+				if (done == null) {
+					voiceNotice(Lang.t("handyphone.voice.failed"));
+				} else if (backend.uploadVoice(conversation, done)) {
+					voiceUploadsInFlight++;
+				} else {
+					voiceNotice(Lang.t("handyphone.no_signal"));
+				}
+				dirty = true;
+			}
+		});
+	}
+
+	/** Por que nenhum som chega do microfone (a chave do aviso). */
+	String voiceSilentKey() {
+		VoiceMic.Status st = VoiceMic.status();
+		return st.muted() ? "handyphone.voice.muted" : st.pushToTalk() ? "handyphone.voice.no_audio_ptt" : "handyphone.voice.no_audio";
+	}
+
+	private void voiceNotice(String text) {
+		showBanner(Lang.t("handyphone.banner.notice"), text, -1, "messages");
+		playSound(PhoneSound.ERROR);
+	}
+
+	private void stepVoice() {
+		if (voiceConv >= 0) {
+			// Sair da conversa ou guardar o celular cancela; chegar no tempo máximo manda.
+			if (!awake || !"messages".equals(openAppId()) || messages.openChat() != voiceConv) {
+				voiceCancel();
+			} else if (voiceRecordSeconds() >= data.voiceMaxSeconds) {
+				voiceSend();
+			} else if (time - voiceLastDraw >= 0.1) {
+				voiceLastDraw = time;
+				dirty = true;
+			}
+		}
+		VoicePlay p = voicePlay;
+		if (p == null) {
+			return;
+		}
+		if (!awake || !"messages".equals(openAppId()) || messages.openChat() != p.conversation) {
+			closeVoice();
+			return;
+		}
+		if (voiceRetryAt >= 0 && time >= voiceRetryAt) {
+			voiceRetryAt = -1;
+			if (p.state == VoicePlay.State.LOADING) {
+				backend.requestVoice(p.id);
+			}
+		}
+		if (p.state == VoicePlay.State.PLAYING) {
+			long heard = p.audio ? voiceAudio.positionMs() : -1;
+			p.positionMs = p.startPositionMs + (heard >= 0 ? (long) (heard * p.speed) : (long) ((time - p.startedAt) * 1000 * p.speed));
+			if (p.positionMs >= p.durationMs()) {
+				stopVoiceAudio(p);
+				p.positionMs = 0;
+				p.state = VoicePlay.State.PAUSED;
+				voicePlay = null;
+			}
+			if (time - voiceLastDraw >= 0.1) {
+				voiceLastDraw = time;
+				dirty = true;
+			}
+		}
+	}
+
+	/** A mensagem de voz aberta, ou null. */
+	VoicePlay voicePlaying() {
+		return voicePlay;
+	}
+
+	/** Toca ou pausa uma mensagem de voz (baixa e decodifica se preciso). */
+	void voiceToggle(long id, long conversation, int seq, boolean mine) {
+		VoicePlay p = voicePlay;
+		if (p != null && p.id == id) {
+			if (p.state == VoicePlay.State.PLAYING) {
+				stopVoiceAudio(p);
+				p.state = VoicePlay.State.PAUSED;
+			} else if (p.state == VoicePlay.State.PAUSED) {
+				startVoice(p);
+			}
+			dirty = true;
+			return;
+		}
+		closeVoice();
+		p = new VoicePlay(id, conversation, seq);
+		voicePlay = p;
+		PhoneData.VoiceNote note = data.voice(id);
+		if (!mine && note != null && !note.heard()) {
+			// Ouvida como no WhatsApp: ao começar a tocar (quem mandou vê).
+			data.voiceMeta.put(id, new PhoneData.VoiceNote(note.durationMs(), note.wave(), true));
+			backend.voiceHeard(conversation, seq);
+		}
+		short[] pcm = voicePcm.get(id);
+		if (pcm != null) {
+			p.pcm = pcm;
+			startVoice(p);
+		} else {
+			backend.requestVoice(id);
+		}
+		dirty = true;
+	}
+
+	/** Troca a velocidade (1x, 1,5x, 2x) e continua do mesmo ponto. */
+	void voiceCycleSpeed() {
+		int next = (settings.voiceSpeed() + 1) % PhoneSettings.VOICE_SPEEDS.length;
+		changeSettings(s -> s.setVoiceSpeed(next));
+		VoicePlay p = voicePlay;
+		if (p != null && p.state == VoicePlay.State.PLAYING) {
+			stopVoiceAudio(p);
+			startVoice(p);
+		}
+		dirty = true;
+	}
+
+	float voiceSpeed() {
+		return PhoneSettings.VOICE_SPEEDS[settings.voiceSpeed()];
+	}
+
+	private void startVoice(VoicePlay p) {
+		p.speed = voiceSpeed();
+		if (p.positionMs >= p.durationMs()) {
+			p.positionMs = 0;
+		}
+		p.startPositionMs = p.positionMs;
+		p.startedAt = time;
+		p.state = VoicePlay.State.PLAYING;
+		int from = (int) Math.min(p.pcm.length, p.positionMs * 48);
+		short[] rest = java.util.Arrays.copyOfRange(p.pcm, from, p.pcm.length);
+		p.audio = voiceAudio != VoiceAudio.NONE;
+		int generation = ++p.audioGeneration;
+		if (p.audio && p.speed <= 1.001f) {
+			voiceAudio.play(rest);
+		} else if (p.audio) {
+			// Acelerar (WSOLA) leva dezenas de ms em áudios longos: fora da thread do jogo e sem segurar a trava do celular.
+			float speed = p.speed;
+			int epoch = voiceEpoch;
+			VOICE_WORKER.execute(() -> {
+				short[] fast = VoiceCodec.speedUp(rest, speed);
+				synchronized (PhoneOS.this) {
+					// Só toca se nada mudou desde o pedido (fechou, parou, trocou a velocidade ou o servidor).
+					if (epoch == voiceEpoch && voicePlay == p && p.audioGeneration == generation && p.state == VoicePlay.State.PLAYING && p.audio) {
+						voiceAudio.play(fast);
+					}
+				}
+			});
+		}
+	}
+
+	private void stopVoiceAudio(VoicePlay p) {
+		if (p.audio) {
+			voiceAudio.stop();
+			p.audio = false;
+		}
+	}
+
+	void closeVoice() {
+		VoicePlay p = voicePlay;
+		if (p != null) {
+			stopVoiceAudio(p);
+			voicePlay = null;
+			dirty = true;
+		}
+	}
+
+	/** O arquivo de uma mensagem de voz chegou (o lado do jogo junta as partes): confere e decodifica fora desta thread. */
+	public void applyVoiceData(long id, byte[] bytes) {
+		VoicePlay p = voicePlay;
+		if (p == null || p.id != id || p.state != VoicePlay.State.LOADING) {
+			return;
+		}
+		int epoch = voiceEpoch;
+		VOICE_WORKER.execute(() -> {
+			short[] pcm;
+			try {
+				pcm = VoiceCodec.decode(bytes, dev.migzu.handyphone.clip.HpVoice.validate(bytes));
+			} catch (Exception | LinkageError e) {
+				pcm = null;
+			}
+			short[] done = pcm;
+			synchronized (PhoneOS.this) {
+				if (epoch != voiceEpoch) {
+					return;
+				}
+				VoicePlay now = voicePlay;
+				if (done != null) {
+					voicePcm.put(id, done);
+				}
+				if (now == p && p.state == VoicePlay.State.LOADING) {
+					if (done == null || done.length == 0) {
+						p.state = VoicePlay.State.ERROR;
+					} else {
+						p.pcm = done;
+						startVoice(p);
+					}
+				}
+				dirty = true;
+			}
+		});
+	}
+
+	/** O servidor não mandou a mensagem de voz: não existe para este jogador ({@code retry} falso) ou "tente daqui a pouco". */
+	public void applyVoiceUnavailable(long id, boolean retry) {
+		VoicePlay p = voicePlay;
+		if (p != null && p.id == id && p.state == VoicePlay.State.LOADING) {
+			if (retry) {
+				voiceRetryAt = time + 2;
+			} else {
+				p.state = VoicePlay.State.ERROR;
+			}
+		}
+		dirty = true;
+	}
+
+	/** Pedido repetido depois de um "tente depois" do servidor (em {@link #time}), ou negativo. */
+	private double voiceRetryAt = -1;
+
+	/** Estado da voz aberta (para os testes). */
+	public String voiceState() {
+		VoicePlay p = voicePlay;
+		return (voiceConv >= 0 ? "REC" : "") + (p == null ? "NONE" : p.state + "@" + p.positionMs);
+	}
+
+	// ------------------------------------------------------------------ "digitando" (1.7)
+
+	/** Quanto vale um "digitando" recebido sem repetição (o celular de lá repete a cada ~3 s). */
+	private static final double TYPING_TTL = 6.5;
+	private long typingSentConv = -1;
+	private int typingSentState;
+	private double typingSentAt, typingKeyAt = -100;
+	private String typingLastText = "";
+
+	/** O servidor avisou: {@code number} está digitando, gravando ou parou nesta conversa. */
+	public void applyTyping(long conversation, String number, int state) {
+		if (number.equals(data.number) || data.conversation(conversation) == null) {
+			return;
+		}
+		Map<String, PhoneData.Typing> who = data.typing.computeIfAbsent(conversation, k -> new java.util.HashMap<>());
+		if (state == 1 || state == 2) {
+			who.put(number, new PhoneData.Typing(state, time + TYPING_TTL));
+		} else {
+			who.remove(number);
+		}
+		if (who.isEmpty()) {
+			data.typing.remove(conversation);
+		}
+		dirty = true;
+	}
+
+	/** Quem chegou a mandar uma mensagem parou de digitar (sem esperar o fim do prazo). */
+	void clearTyping(long conversation, String number) {
+		Map<String, PhoneData.Typing> who = data.typing.get(conversation);
+		if (who != null && who.remove(number) != null) {
+			if (who.isEmpty()) {
+				data.typing.remove(conversation);
+			}
+			dirty = true;
+		}
+	}
+
+	private void stepTyping() {
+		// Esquece o que venceu.
+		if (!data.typing.isEmpty()) {
+			for (java.util.Iterator<Map<String, PhoneData.Typing>> it = data.typing.values().iterator(); it.hasNext(); ) {
+				Map<String, PhoneData.Typing> who = it.next();
+				if (who.values().removeIf(t -> t.until() < time)) {
+					dirty = true;
+				}
+				if (who.isEmpty()) {
+					it.remove();
+				}
+			}
+		}
+		// O balão do "digitando" anima na conversa aberta.
+		if (awake && messages.openChat() >= 0 && data.typing.containsKey(messages.openChat()) && "messages".equals(openAppId())
+			&& time - voiceLastDraw >= 1 / 15.0) {
+			voiceLastDraw = time;
+			dirty = true;
+		}
+		// O que este celular está fazendo: gravando, digitando (tecla nos últimos 5 s, com texto no campo) ou nada.
+		long conv = -1;
+		int state = 0;
+		if (voiceConv >= 0) {
+			conv = voiceConv;
+			state = 2;
+		} else if (awake && "messages".equals(openAppId()) && messages.openChat() >= 0) {
+			String text = messages.inputText();
+			if (!text.equals(typingLastText)) {
+				typingLastText = text;
+				typingKeyAt = time;
+			}
+			if (!text.isBlank() && time - typingKeyAt < 5) {
+				conv = messages.openChat();
+				state = 1;
+			}
+		} else {
+			typingLastText = "";
+		}
+		if (conv != typingSentConv || state != typingSentState) {
+			if (typingSentConv >= 0 && typingSentState != 0 && conv != typingSentConv) {
+				backend.typing(typingSentConv, 0);
+			}
+			if (conv >= 0) {
+				backend.typing(conv, state);
+			}
+			typingSentConv = conv;
+			typingSentState = state;
+			typingSentAt = time;
+		} else if (state != 0 && time - typingSentAt >= 3) {
+			backend.typing(conv, state);
+			typingSentAt = time;
+		}
+	}
+
 	// ------------------------------------------------------------------ vídeo no vidro (1.6 C)
 
 	/**
@@ -2686,6 +3393,392 @@ public final class PhoneOS {
 		}
 	}
 
+	// ------------------------------------------------------------------ toques e modo silencioso (1.7)
+
+	/** Um toque resolvido: de qual tema vem o som e, se não for null, o arquivo deste computador que toca no lugar dele. */
+	public record Tone(String theme, String file) {
+	}
+
+	/** A pasta de toques deste computador ({@code <jogo>/handyphone/ringtones/}); nada dela vai ao servidor. */
+	public final LocalTones tones = new LocalTones();
+	private volatile ToneAudio toneAudio = ToneAudio.NONE;
+	private volatile Runnable openToneFolder = () -> { };
+	/** Os arquivos aceitos da pasta (a última varredura). */
+	private volatile List<String> toneFiles = List.of();
+	/** Arquivos que não deu para tocar (formato estranho): voltam ao som do tema até a pasta ser lida de novo. */
+	private final java.util.Set<String> toneFailed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+	/** O toque da ligação que está tocando agora (do contato, ou o padrão), refeito a cada retrato da ligação. */
+	private volatile Tone ring;
+	/** Vibrar: até quando (relógio do celular) uma notificação faz o aparelho tremer. */
+	private volatile long vibrateUntil;
+	/** Prévia em Ajustes: o tema da amostra que está tocando (só durante a chamada ao ouvinte de sons). */
+	private static final ThreadLocal<String> PREVIEW_THEME = new ThreadLocal<>();
+	private static final ExecutorService TONE_WORKER = Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "HandyPhone-Tone");
+		t.setDaemon(true);
+		t.setPriority(Thread.NORM_PRIORITY - 1);
+		return t;
+	});
+	private final Object toneLock = new Object();
+	/** O pedido de tocar um arquivo mais recente (um mais novo ou parar descarta o anterior), o nome e se é em laço. */
+	private Object toneRequest;
+	private String toneName;
+	private boolean toneLoop;
+	/** Os últimos toques decodificados (o toque da ligação não decodifica de novo a cada chamada). */
+	private final java.util.LinkedHashMap<String, LocalTones.Pcm> toneCache = new java.util.LinkedHashMap<>(4, 0.75f, true);
+
+	public void setToneAudio(ToneAudio audio) {
+		toneAudio = audio == null ? ToneAudio.NONE : audio;
+	}
+
+	/** A pasta de toques e quem a abre no sistema. */
+	public void setToneFolder(Path root, Runnable open) {
+		tones.setRoot(root);
+		openToneFolder = open == null ? () -> { } : open;
+		rescanTones();
+	}
+
+	public void openToneFolder() {
+		openToneFolder.run();
+	}
+
+	public List<String> toneFiles() {
+		return toneFiles;
+	}
+
+	/** Lê a pasta de novo (fora da thread de desenho); arquivos que falharam ganham outra chance. */
+	public void rescanTones() {
+		TONE_WORKER.execute(() -> {
+			List<String> list = tones.list();
+			toneFailed.clear();
+			synchronized (toneCache) {
+				toneCache.clear();
+			}
+			toneFiles = List.copyOf(list);
+			dirty = true;
+		});
+	}
+
+	/** Um toque como gravado nos ajustes, se ainda vale: arquivo (mesmo que a pasta mude depois) ou um tema que existe. */
+	String knownTone(String tone) {
+		if (tone == null || tone.isEmpty() || tone.startsWith(LocalTones.PREFIX)) {
+			return tone == null ? "" : tone;
+		}
+		return themes.stream().anyMatch(t -> t.id().equals(tone)) ? tone : "";
+	}
+
+	/** O que um ajuste de toque toca de fato: o arquivo (se não falhou), o tema escolhido ou o tema de sons. */
+	public Tone resolveTone(String setting) {
+		String fallback = soundThemeId();
+		if (setting == null || setting.isEmpty()) {
+			return new Tone(fallback, null);
+		}
+		if (setting.startsWith(LocalTones.PREFIX)) {
+			String name = setting.substring(LocalTones.PREFIX.length());
+			return toneFailed.contains(name) ? new Tone(fallback, null) : new Tone(fallback, name);
+		}
+		return themes.stream().anyMatch(t -> t.id().equals(setting)) ? new Tone(setting, null) : new Tone(fallback, null);
+	}
+
+	/** O tema de onde vem cada som: o toque e o som de mensagem têm ajuste próprio; o resto segue o tema de sons. */
+	public String soundThemeFor(PhoneSound sound) {
+		String preview = PREVIEW_THEME.get();
+		if (preview != null) {
+			return preview;
+		}
+		if (sound == PhoneSound.NOTIFICATION || sound == PhoneSound.NOTIFICATION_GROUP) {
+			return resolveTone(settings.messageTone()).theme();
+		}
+		if (sound == PhoneSound.RINGTONE) {
+			return ringtone().theme();
+		}
+		return soundThemeId();
+	}
+
+	/** O toque da ligação que está tocando (o do contato numa ligação direta, senão o padrão); lido sem a trava. */
+	public Tone ringtone() {
+		Tone t = ring;
+		return t != null ? t : resolveTone(settings.ringtone());
+	}
+
+	/** Refaz o toque da ligação (retrato novo da ligação ou ajuste mudado). Só numa ligação direta vale o toque do contato. */
+	private void publishRing() {
+		PhoneData.Call call = data.call;
+		String peer = call.conversation == 0 ? call.firstNumber() : "";
+		String own = peer.isEmpty() ? "" : settings.contactTone(localPhotos.place(), peer);
+		ring = resolveTone(own.isEmpty() ? settings.ringtone() : own);
+	}
+
+	/** O toque de um contato neste servidor (vazio = o padrão). */
+	public String contactTone(String number) {
+		return settings.contactTone(localPhotos.place(), number);
+	}
+
+	public void setContactTone(String number, String tone) {
+		changeSettings(s -> s.setContactTone(localPhotos.place(), number, tone));
+	}
+
+	public int soundMode() {
+		return settings.soundMode();
+	}
+
+	public void setSoundMode(int mode) {
+		if (changeSettings(s -> s.setSoundMode(mode)) && mode == PhoneSettings.MODE_VIBRATE) {
+			vibrate(450);
+		}
+	}
+
+	/** O atalho de Controles: Som -> Vibrar -> Silencioso -> Som. Devolve o modo novo. */
+	public int cycleSoundMode() {
+		int next = (settings.soundMode() + 1) % 3;
+		setSoundMode(next);
+		return next;
+	}
+
+	/** Faz o celular tremer por um tempo (notificação no modo Vibrar). */
+	public void vibrate(long ms) {
+		vibrateUntil = Math.max(vibrateUntil, PhoneClock.millis() + ms);
+	}
+
+	/**
+	 * Quanto o celular treme agora (0 a 1): uma notificação no modo Vibrar, ou uma ligação tocando no modo Vibrar (em pulsos). Lido sem a
+	 * trava, pela mão e pelo HUD.
+	 */
+	public float vibration() {
+		long now = PhoneClock.millis();
+		if (now < vibrateUntil) {
+			return 1f;
+		}
+		if (callView.state() == PhoneData.CALL_INCOMING && settings.soundMode() == PhoneSettings.MODE_VIBRATE && settings.uiSounds()) {
+			return now % 1400 < 800 ? 1f : 0f;
+		}
+		return 0f;
+	}
+
+	/** O deslocamento da tremida neste instante (em blocos, para a mão; zero sem vibrar). */
+	public float[] vibrationOffset() {
+		float v = vibration();
+		if (v <= 0f) {
+			return new float[] {0f, 0f};
+		}
+		double t = PhoneClock.millis() / 1000.0;
+		return new float[] {(float) (Math.sin(t * 2 * Math.PI * 23) * 0.0035 * v), (float) (Math.cos(t * 2 * Math.PI * 19) * 0.0025 * v)};
+	}
+
+	/**
+	 * Toca um arquivo de toque. Decodifica fora das threads do jogo e do desenho; se não der, marca o arquivo como falho e chama
+	 * {@code onFail} (quem chamou toca o som do tema no lugar).
+	 */
+	private void playToneFile(String name, boolean loop, Runnable onFail) {
+		Object me = new Object();
+		synchronized (toneLock) {
+			toneRequest = me;
+			toneName = name;
+			toneLoop = loop;
+		}
+		toneAudio.stop();
+		TONE_WORKER.execute(() -> {
+			LocalTones.Pcm pcm;
+			synchronized (toneCache) {
+				pcm = toneCache.get(name);
+			}
+			if (pcm == null) {
+				try {
+					pcm = tones.decode(name);
+				} catch (Throwable e) {
+					toneFailed.add(name);
+					synchronized (toneLock) {
+						if (toneRequest == me) {
+							toneRequest = null;
+							toneName = null;
+						}
+					}
+					if (onFail != null) {
+						onFail.run();
+					}
+					return;
+				}
+				synchronized (toneCache) {
+					toneCache.put(name, pcm);
+					while (toneCache.size() > 3) {
+						toneCache.remove(toneCache.keySet().iterator().next());
+					}
+				}
+			}
+			synchronized (toneLock) {
+				if (toneRequest != me) {
+					return;
+				}
+			}
+			toneAudio.play(pcm, loop);
+		});
+	}
+
+	/** Para o arquivo de toque que estiver tocando (prévia, mensagem ou ligação). */
+	public void stopTone() {
+		synchronized (toneLock) {
+			toneRequest = null;
+			toneName = null;
+			toneLoop = false;
+		}
+		toneAudio.stop();
+	}
+
+	/**
+	 * O toque da ligação por um arquivo (chamado a cada tick pelo áudio das ligações): começa o laço se ainda não começou. Falso = o
+	 * arquivo não serve (toque o som do tema).
+	 */
+	public boolean ringFile(String name) {
+		if (toneFailed.contains(name)) {
+			return false;
+		}
+		synchronized (toneLock) {
+			if (toneLoop && name.equals(toneName)) {
+				return true;
+			}
+		}
+		playToneFile(name, true, null);
+		return true;
+	}
+
+	/** Para o laço do toque da ligação, se for ele que está tocando. */
+	public void stopRingFile() {
+		boolean ringing;
+		synchronized (toneLock) {
+			ringing = toneLoop && toneName != null;
+		}
+		if (ringing) {
+			stopTone();
+		}
+	}
+
+	/** Amostra de um toque em Ajustes (toca em qualquer modo, uma vez). */
+	public void previewTone(String setting, boolean forCalls) {
+		stopTone();
+		Tone tone = resolveTone(setting);
+		PhoneSound sound = forCalls ? PhoneSound.RINGTONE : PhoneSound.NOTIFICATION;
+		Runnable themed = () -> {
+			PREVIEW_THEME.set(tone.theme());
+			try {
+				soundListener.accept(sound);
+			} finally {
+				PREVIEW_THEME.remove();
+			}
+		};
+		if (tone.file() != null) {
+			playToneFile(tone.file(), false, () -> {
+				dirty = true;
+				themed.run();
+			});
+		} else {
+			themed.run();
+		}
+	}
+
+	/** O som de uma notificação de mensagem: o arquivo escolhido (se não há um toque de ligação em laço) ou o som do tema. */
+	private void playMessageTone(PhoneSound sound) {
+		Tone tone = resolveTone(settings.messageTone());
+		boolean ringing;
+		synchronized (toneLock) {
+			ringing = toneLoop && toneName != null;
+		}
+		if (tone.file() != null && !ringing) {
+			playToneFile(tone.file(), false, () -> soundListener.accept(sound));
+		} else {
+			soundListener.accept(sound);
+		}
+	}
+
+	// ------------------------------------------------------------------ clima (1.7)
+
+	/** Quando o celular pediu o clima pela última vez (com o app aberto, repete a cada 30 s: o servidor acompanha por um minuto). */
+	private long weatherAskedAt = Long.MIN_VALUE / 2;
+	/** Último redesenho do app Clima por tempo (os minutos da contagem andam sozinhos). */
+	private long weatherDrawnAt;
+	private static final ExecutorService WEATHER_WORK = Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "HandyPhone-Weather");
+		t.setDaemon(true);
+		t.setPriority(Thread.NORM_PRIORITY - 1);
+		return t;
+	});
+
+	/** O tempo do mundo onde o jogador está (pacote {@code WeatherInfo}): guarda e calcula a previsão fora da trava. */
+	public void applyWeather(int flags, int precipitation, int clearTime, int rainTime, int thunderTime, long dayTime) {
+		boolean wasAvailable = (data.weatherFlags & PhonePayloads.WEATHER_AVAILABLE) != 0;
+		data.weatherFlags = flags;
+		data.weatherPrecip = precipitation;
+		data.weatherClear = clearTime;
+		data.weatherRain = rainTime;
+		data.weatherThunder = thunderTime;
+		data.weatherDayTime = dayTime;
+		data.weatherAt = PhoneClock.millis();
+		data.forecast = null;
+		boolean forecast = (flags & PhonePayloads.WEATHER_FORECAST) != 0 && (flags & PhonePayloads.WEATHER_CYCLE) != 0
+			&& (flags & PhonePayloads.WEATHER_HAS_WEATHER) != 0 && rainTime >= 0;
+		if (forecast) {
+			WeatherForecast.State state = new WeatherForecast.State((flags & PhonePayloads.WEATHER_RAINING) != 0,
+				(flags & PhonePayloads.WEATHER_THUNDERING) != 0, clearTime, rainTime, thunderTime);
+			long seed = ((long) clearTime * 31 + rainTime) * 1_000_003L + thunderTime * 7L + flags;
+			long at = data.weatherAt;
+			WEATHER_WORK.execute(() -> {
+				WeatherForecast.Result result = WeatherForecast.compute(state, seed);
+				synchronized (this) {
+					if (data.weatherAt == at) {
+						data.forecast = result;
+						dirty = true;
+					}
+				}
+			});
+		}
+		if (wasAvailable != ((flags & PhonePayloads.WEATHER_AVAILABLE) != 0)) {
+			updateApps();
+		}
+		dirty = true;
+	}
+
+	private void clearWeather() {
+		data.weatherFlags = 0;
+		data.forecast = null;
+		// Invalida a previsão que ainda estiver sendo calculada (ela só vale se o carimbo for o mesmo).
+		data.weatherAt = -1;
+		updateApps();
+	}
+
+	/** Tiques do jogo desde o último retrato (20 por segundo, pelo relógio do celular). */
+	long weatherElapsedTicks() {
+		return Math.max(0, (PhoneClock.millis() - data.weatherAt) / 50);
+	}
+
+	/**
+	 * Com o celular em uso e o clima deste servidor: pede de novo a cada 30 s (os widgets da tela inicial seguem o tempo; o servidor avisa de
+	 * mudanças por um minuto a cada pedido). Com o app Clima aberto, redesenha a cada 5 s (a contagem em minutos anda sozinha); na tela inicial,
+	 * a cada 30 s (o céu do widget vira com a noite e com a próxima mudança).
+	 */
+	private void stepWeather() {
+		if (!awake || (data.weatherFlags & PhonePayloads.WEATHER_AVAILABLE) == 0) {
+			return;
+		}
+		long now = PhoneClock.millis();
+		if (now - weatherAskedAt > 30_000) {
+			weatherAskedAt = now;
+			backend.requestWeather();
+		}
+		boolean app = "weather".equals(openAppId());
+		if (!app && isAppOpen()) {
+			return;
+		}
+		if (now - weatherDrawnAt > (app ? 5_000 : 30_000)) {
+			weatherDrawnAt = now;
+			dirty = true;
+		}
+	}
+
+	/** O app Clima abriu: pede o tempo na hora. */
+	void weatherOpened() {
+		weatherAskedAt = PhoneClock.millis();
+		backend.requestWeather();
+	}
+
 	// ------------------------------------------------------------------ fotos neste computador (1.3)
 
 	/** A pasta de fotos deste computador (cópias das fotos tiradas e, sem o mod no servidor, a galeria inteira). */
@@ -2872,6 +3965,307 @@ public final class PhoneOS {
 		g.drawImage(image, 0, 0, out.getWidth(), out.getHeight(), null);
 		g.dispose();
 		return out;
+	}
+
+	// ------------------------------------------------------------------ música (1.7)
+
+	/** A fila do app Música; o som é da cola ({@link #setMusicOut}). */
+	final MusicPlayer music = new MusicPlayer(System.nanoTime());
+	final LocalMusic localMusic = new LocalMusic();
+	private volatile List<MusicTrack> musicFiles = List.of();
+	private List<MusicTrack> musicDiscs = List.of();
+	private Runnable openMusicFolder = () -> { };
+	private boolean musicScanning;
+	/** Segundo da posição já desenhado (a barra de tempo se redesenha uma vez por segundo, só com a música à vista). */
+	private long musicShownSecond = -1;
+
+	/** Quem toca (no jogo, o motor de som do Minecraft); troca para tudo o que tocava. */
+	public void setMusicOut(MusicOut out) {
+		music.setOut(out);
+		music.setShuffle(settings.musicShuffle());
+		music.setRepeat(settings.musicRepeat());
+		music.out().setVolume(settings.mediaVolume() / 100f);
+		musicDiscs = List.copyOf(music.out().discs());
+		dirty = true;
+	}
+
+	/** Pasta das músicas deste computador ({@code <jogo>/handyphone/music/}) e quem a abre no sistema. */
+	public void setMusicFolder(java.nio.file.Path folder, Runnable open) {
+		localMusic.setRoot(folder);
+		openMusicFolder = open == null ? () -> { } : open;
+	}
+
+	public LocalMusic localMusic() {
+		return localMusic;
+	}
+
+	List<MusicTrack> musicDiscs() {
+		return musicDiscs;
+	}
+
+	List<MusicTrack> musicFiles() {
+		return musicFiles;
+	}
+
+	/** Lê a pasta de novo (ao abrir o app), fora da thread de desenho. */
+	void rescanMusic() {
+		try {
+			musicDiscs = List.copyOf(music.out().discs());
+		} catch (RuntimeException e) {
+			// Sem discos agora (fora de um mundo): fica a lista de antes.
+		}
+		if (musicScanning || localMusic.root() == null) {
+			return;
+		}
+		musicScanning = true;
+		IMAGE_WORK.execute(() -> {
+			List<MusicTrack> found = List.of();
+			try {
+				found = localMusic.scan();
+			} catch (RuntimeException e) {
+				// Pasta estranha: fica a lista vazia.
+			}
+			synchronized (PhoneOS.this) {
+				musicFiles = found;
+				musicScanning = false;
+				dirty = true;
+			}
+		});
+	}
+
+	void openMusicFolder() {
+		java.nio.file.Path root = localMusic.root();
+		if (root != null) {
+			try {
+				java.nio.file.Files.createDirectories(root);
+			} catch (IOException | RuntimeException e) {
+				// Sem pasta: o sistema avisa ao abrir.
+			}
+		}
+		openMusicFolder.run();
+	}
+
+	void playMusic(List<MusicTrack> tracks, int index) {
+		music.playList(tracks, index);
+		dirty = true;
+	}
+
+	long musicPosition() {
+		return music.current() == null ? 0 : Math.max(0, music.out().positionMs());
+	}
+
+	/** Fase das barrinhas da música que toca (muda uma vez por segundo, junto com a barra de tempo). */
+	float musicPhase() {
+		return 1 + musicPosition() / 1000;
+	}
+
+	void seekMusic(long ms) {
+		music.seek(ms);
+		dirty = true;
+	}
+
+	void setMusicShuffle(boolean on) {
+		changeSettings(s -> s.setMusicShuffle(on));
+		music.setShuffle(on);
+	}
+
+	void setMusicRepeat(int mode) {
+		changeSettings(s -> s.setMusicRepeat(mode));
+		music.setRepeat(mode);
+	}
+
+	/** Volume geral das mídias (1.7): música, clipes (Galeria, conversas, scroll.in) e mensagens de voz. 0 a 100. */
+	public void setMediaVolume(int v) {
+		changeSettings(s -> s.setMediaVolume(v));
+		music.out().setVolume(settings.mediaVolume() / 100f);
+	}
+
+	/** O que toca agora (para o jogo, os testes e o "o que faço"); null = nada. */
+	public MusicTrack musicTrack() {
+		return music.current();
+	}
+
+	public boolean musicPlaying() {
+		return music.playing();
+	}
+
+	/**
+	 * A cada tick do jogo (barato sem música): pausa sozinho em ligação (tocando ou em andamento) e com {@code recording} (gravando um
+	 * clipe ou mensagem de voz), passa para a próxima no fim, e pede redesenho quando a posição muda de segundo com a música à vista.
+	 */
+	public void musicTick(boolean recording) {
+		if (music.current() == null) {
+			if (music.takeChanged()) {
+				dirty = true;
+			}
+			return;
+		}
+		int state = data.call.state;
+		music.tick(recording || voiceRecording() || state == PhoneData.CALL_OUTGOING || state == PhoneData.CALL_INCOMING || state == PhoneData.CALL_ACTIVE);
+		if (music.takeChanged()) {
+			dirty = true;
+		}
+		boolean shown = "music".equals(openAppId());
+		long second = musicPosition() / 1000;
+		if (shown && second != musicShownSecond) {
+			musicShownSecond = second;
+			dirty = true;
+		}
+	}
+
+	// ---- lateral 3D (1.7)
+	// O que fica FORA da tela, desenhado pela cola no mundo da mão: as teclas de volume na lateral direita do aparelho e o cartão
+	// "tocando agora" que flutua ao lado dele. O layout e os toques do cartão moram aqui (pontos lógicos, a mesma medida da face); a cola
+	// só sobe a imagem como textura, desenha o quad e converte o clique.
+
+	/** Tamanho do cartão em pontos da face, e a margem transparente em volta dele na imagem (a sombra). */
+	public static final int SIDE_CARD_W = 140, SIDE_CARD_H = 70, SIDE_CARD_MARGIN = 5;
+	private static final float SIDE_PLAY_X = 20f, SIDE_NEXT_X = 43f, SIDE_BUTTON_Y = 55f, SIDE_BUTTON_R = 11f;
+
+	/**
+	 * Assinatura do que o cartão mostra: 0 = sem cartão (nada tocando nem pausado); outro valor muda quando a imagem precisa ser refeita
+	 * (faixa, pausa, segundo da barra de tempo, cor de destaque, idioma). Com a trava do celular.
+	 */
+	public long sideCardStamp() {
+		MusicTrack t = music.current();
+		if (t == null) {
+			return 0;
+		}
+		long h = t.id().hashCode();
+		h = h * 31 + (music.playing() ? 1 : 2);
+		h = h * 31 + musicPosition() / 1000;
+		h = h * 31 + accentOr(theme.accent()).getRGB();
+		h = h * 31 + (t.artist().isEmpty() ? Lang.t("handyphone.music.now_playing").hashCode() : 0);
+		return h == 0 ? 1 : h;
+	}
+
+	/**
+	 * Desenha o cartão "tocando agora" em pontos lógicos, numa imagem de {@code SIDE_CARD_W + 2 * SIDE_CARD_MARGIN} por
+	 * {@code SIDE_CARD_H + 2 * SIDE_CARD_MARGIN} (fundo transparente). Só com algo tocando ou pausado. Com a trava do celular.
+	 */
+	public void renderSideCard(Graphics2D g) {
+		MusicTrack t = music.current();
+		if (t == null) {
+			return;
+		}
+		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+		g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
+		g.translate(SIDE_CARD_MARGIN, SIDE_CARD_MARGIN);
+		float w = SIDE_CARD_W, h = SIDE_CARD_H;
+		Color accent = accentOr(theme.accent());
+		// Sombra suave e a placa de vidro escuro, com um fio claro na borda (lê-se sobre qualquer paisagem).
+		for (int i = 4; i >= 1; i--) {
+			g.setColor(new Color(0, 0, 0, 14));
+			g.fill(new RoundRectangle2D.Float(-i * 0.8f, 1.5f - i * 0.6f, w + i * 1.6f, h + i * 1.4f, 16 + i * 2, 16 + i * 2));
+		}
+		g.setColor(new Color(24, 25, 32, 232));
+		g.fill(new RoundRectangle2D.Float(0, 0, w, h, 16, 16));
+		g.setPaint(new java.awt.GradientPaint(0, 0, new Color(255, 255, 255, 26), 0, h * 0.6f, new Color(255, 255, 255, 0)));
+		g.fill(new RoundRectangle2D.Float(0, 0, w, h, 16, 16));
+		g.setColor(new Color(255, 255, 255, 46));
+		g.setStroke(new java.awt.BasicStroke(0.7f));
+		g.draw(new RoundRectangle2D.Float(0.35f, 0.35f, w - 0.7f, h - 0.7f, 15.5f, 15.5f));
+
+		MusicApp.cover(g, t, 8, 8, 34);
+		float tx = 49, tw = w - tx - 9;
+		g.setColor(Color.WHITE);
+		g.setFont(Ui.font(Font.BOLD, 8.6f));
+		Ui.text(g, AppContent.fit(g, t.title(), tw), tx, 22f);
+		g.setColor(new Color(0xB8B9C4));
+		g.setFont(Ui.font(Font.PLAIN, 7f));
+		Ui.text(g, AppContent.fit(g, t.artist().isEmpty() ? Lang.t("handyphone.music.now_playing") : t.artist(), tw), tx, 33.5f);
+
+		// Tocar/pausar (disco branco) e próxima.
+		g.setColor(Color.WHITE);
+		g.fill(new java.awt.geom.Ellipse2D.Float(SIDE_PLAY_X - 9.5f, SIDE_BUTTON_Y - 9.5f, 19, 19));
+		MusicApp.drawIcon(g, music.playing() ? "pause" : "play", SIDE_PLAY_X + (music.playing() ? 0 : 0.6f), SIDE_BUTTON_Y, 4.6f, new Color(0x191A20));
+		MusicApp.drawIcon(g, "next", SIDE_NEXT_X, SIDE_BUTTON_Y, 5.2f, Color.WHITE);
+
+		// Barra de tempo, com o tempo tocado e o total.
+		long pos = musicPosition();
+		float bx = 59, bw = w - bx - 10, by = 52.5f;
+		float f = t.durationMs() > 0 ? Math.min(1f, pos / (float) t.durationMs()) : 0f;
+		g.setColor(new Color(255, 255, 255, 46));
+		g.fill(new RoundRectangle2D.Float(bx, by - 1.3f, bw, 2.6f, 2.6f, 2.6f));
+		g.setColor(accent);
+		g.fill(new RoundRectangle2D.Float(bx, by - 1.3f, Math.max(2.6f, bw * f), 2.6f, 2.6f, 2.6f));
+		g.setColor(Color.WHITE);
+		g.fill(new java.awt.geom.Ellipse2D.Float(bx + bw * f - 2.6f, by - 2.6f, 5.2f, 5.2f));
+		g.setColor(new Color(0x9A9BA8));
+		g.setFont(Ui.font(Font.PLAIN, 5.8f));
+		Ui.text(g, MusicApp.time(pos), bx, by + 10.5f);
+		if (t.durationMs() > 0) {
+			String total = MusicApp.time(t.durationMs());
+			Ui.text(g, total, bx + bw - Ui.textWidth(g, total), by + 10.5f);
+		}
+	}
+
+	/**
+	 * Um toque no cartão (celular expandido), em pontos do cartão (0..SIDE_CARD_W, 0..SIDE_CARD_H): tocar/pausar, próxima, e no resto abre
+	 * o app Música na página "tocando agora". Falso se não há cartão ou o ponto cai fora dele.
+	 */
+	public boolean sideCardTap(float x, float y) {
+		if (music.current() == null || x < 0 || y < 0 || x > SIDE_CARD_W || y > SIDE_CARD_H) {
+			return false;
+		}
+		if (Math.hypot(x - SIDE_PLAY_X, y - SIDE_BUTTON_Y) <= SIDE_BUTTON_R) {
+			music.toggle();
+			playSound(PhoneSound.BUTTON);
+		} else if (Math.hypot(x - SIDE_NEXT_X, y - SIDE_BUTTON_Y) <= SIDE_BUTTON_R) {
+			music.next();
+			playSound(PhoneSound.BUTTON);
+		} else if (!awake || unlock.value < 0.6 || modal != null || callScreenVisible() || welcomeOpen) {
+			// Algo cobre a tela (bloqueio, janela de confirmação, ligação, boas-vindas): o toque não abre um app por baixo.
+			return true;
+		} else {
+			// O launch zera a página do app (opened): a página "tocando agora" vem depois dele.
+			launch("music");
+			if (contents.get("music") instanceof MusicApp app && "music".equals(openAppId())) {
+				app.showNow();
+			}
+			playSound(PhoneSound.ICON_TAP);
+		}
+		dirty = true;
+		return true;
+	}
+
+	/** Onde ficam os botões do cartão, em pontos dele: {tocar x, tocar y, próxima x, próxima y} (para a cola e os testes). */
+	public static float[] sideCardButtons() {
+		return new float[] {SIDE_PLAY_X, SIDE_BUTTON_Y, SIDE_NEXT_X, SIDE_BUTTON_Y};
+	}
+
+	/** Tecla de volume da lateral: {@code dir} +1 ou -1 anda 10 no volume geral das mídias (em degraus de 10); devolve o novo volume. */
+	public int sideVolume(int dir) {
+		int cur = settings.mediaVolume();
+		int v = dir > 0 ? (cur / 10 + 1) * 10 : ((cur + 9) / 10 - 1) * 10;
+		v = Math.max(0, Math.min(100, v));
+		setMediaVolume(v);
+		playSound(PhoneSound.BUTTON);
+		return v;
+	}
+
+	/** Cores das teclas de volume para o tema em uso: {tecla, sinal de + e −} (RGB), combinando com a moldura do tema. */
+	public int[] sideKeyColors() {
+		return switch (theme.id()) {
+			case "retro" -> SIDE_KEYS_RETRO;
+			case "aero" -> SIDE_KEYS_AERO;
+			case "modern" -> SIDE_KEYS_MODERN;
+			default -> SIDE_KEYS_FLAT;
+		};
+	}
+
+	private static final int[] SIDE_KEYS_RETRO = {0x4C4C56, 0xECECF2}, SIDE_KEYS_AERO = {0xB9C4D6, 0x1B2A4B},
+		SIDE_KEYS_MODERN = {0x3C3C54, 0xD4D7FF}, SIDE_KEYS_FLAT = {0x8E929E, 0x1C1D22};
+
+	/** Só para os testes de jogo (outro pacote): põe uma lista para tocar, como o app faria. */
+	public void debugPlayMusic(List<MusicTrack> tracks, int index) {
+		playMusic(tracks, index);
+	}
+
+	/** Só para os testes de jogo: a saída de som em uso (para devolvê-la depois de trocar por uma falsa). */
+	public MusicOut debugMusicOut() {
+		return music.out();
 	}
 
 	// ------------------------------------------------------------------ salvar no computador (1.3)
@@ -3062,7 +4456,7 @@ public final class PhoneOS {
 
 	/** Celular na mão: a roda move um destaque entre o que dá para tocar e o botão esquerdo "toca" o destacado. */
 	private boolean focusMode;
-	/** Chave do item destacado ("icon:<n>" na tela inicial, a chave da área clicável num app), ou null. */
+	/** Chave do item destacado ("icon:<app>" na tela inicial, a chave da área clicável num app), ou null. */
 	private String focusKey;
 	/** Camada em que o destaque está (app, janela, ligação; a tela inicial é a lista de apps); trocar de camada recomeça. */
 	private Object focusLayer;
@@ -3126,7 +4520,7 @@ public final class PhoneOS {
 			for (int i = 0; i < apps.size(); i++) {
 				float[] r = iconRect(i);
 				if (r != null) {
-					out.add(Map.entry("icon:" + i, r));
+					out.add(Map.entry("icon:" + apps.get(i).id(), r));
 				}
 			}
 		}
@@ -3320,6 +4714,14 @@ public final class PhoneOS {
 		}
 		int next = i + dir;
 		if (next < 0 || next >= targets.size()) {
+			if (focusContentLayer() == null && !isAppOpen() && showHomePage(homePage + (dir > 0 ? 1 : -1))) {
+				// Tela inicial (1.7): passou do último (ou do primeiro) ícone, vai para a página do lado e destaca a ponta dela.
+				List<Map.Entry<String, float[]>> page = focusTargets();
+				if (!page.isEmpty()) {
+					setFocus(page.get(dir > 0 ? 0 : page.size() - 1));
+				}
+				return;
+			}
 			scrollContentForFocus(dir);
 			return;
 		}
@@ -3423,7 +4825,13 @@ public final class PhoneOS {
 		float arc = Math.min(10f, Math.min(r[2], r[3]) * 0.45f);
 		if (focusKey.startsWith("icon:")) {
 			// Na tela inicial o destaque contorna o desenho do ícone (com o raio dos cantos do tema), não a área de toque.
-			float[] box = theme.iconBox(this, Integer.parseInt(focusKey.substring(5)));
+			int iconIndex = -1;
+			for (int k = 0; k < apps.size(); k++) {
+				if (focusKey.equals("icon:" + apps.get(k).id())) {
+					iconIndex = k;
+				}
+			}
+			float[] box = iconIndex < 0 ? null : theme.iconBox(this, iconIndex);
 			if (box != null) {
 				r = box;
 				arc = box[4];
@@ -3479,6 +4887,14 @@ public final class PhoneOS {
 			}
 			return;
 		}
+		if (onClock(x, y)) {
+			pressedClock = true;
+			playSound(PhoneSound.ICON_TAP);
+			return;
+		}
+		homeDownX = x;
+		homeDownY = y;
+		pressedHome = true;
 		int i = theme.iconAt(this, x, y);
 		if (i >= 0) {
 			pressedIcon = i;
@@ -3557,13 +4973,31 @@ public final class PhoneOS {
 			if (content != null) {
 				content.pointerUp(this, x, y);
 			}
+		} else if (pressedHome && !isAppOpen() && homePages() > 1 && Math.abs(x - homeDownX) > 36 && Math.abs(x - homeDownX) > Math.abs(y - homeDownY)) {
+			// Arrastar para o lado na tela inicial (1.7): troca de página (para a esquerda = próxima).
+			showHomePage(homePage + (x < homeDownX ? 1 : -1));
+		} else if (pressedHome && !isAppOpen() && pageDotAt(x, y) >= 0) {
+			showHomePage(pageDotAt(x, y));
 		} else if (pressedIcon >= 0 && theme.iconAt(this, x, y) == pressedIcon && !isAppOpen()) {
 			launch(apps.get(pressedIcon).id());
+		} else if (pressedClock && onClock(x, y) && !isAppOpen()) {
+			launch("weather");
 		}
 		releasePointer();
 	}
 
+	/** O toque está no relógio da tela inicial e o app Clima existe (1.7: o relógio abre o Clima). */
+	private boolean onClock(float x, float y) {
+		if (isAppOpen() || allApps.stream().noneMatch(a -> a.id().equals("weather"))) {
+			return false;
+		}
+		float[] b = theme.clockBox(this);
+		return b != null && x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3];
+	}
+
 	private void releasePointer() {
+		pressedClock = false;
+		pressedHome = false;
 		if (pressedIcon >= 0) {
 			press[pressedIcon].target = 0;
 		}
@@ -3631,6 +5065,11 @@ public final class PhoneOS {
 
 	/** Roda do mouse; positivo = para cima. Listas recebem o clique aos poucos (ver {@link #step}); degraus, de uma vez. */
 	public void scroll(float amount) {
+		if (awake && !isAppOpen() && focusContentLayer() == null && modal == null && homePages() > 1 && Math.abs(amount) > 0.01f) {
+			// Tela inicial com mais de uma página (1.7): a roda troca de página (para baixo = próxima).
+			showHomePage(homePage + (amount < 0 ? 1 : -1));
+			return;
+		}
 		AppContent content = content();
 		if (awake && content != null && modal == null && !callScreenVisible() && !welcomeOpen) {
 			scrollTickArmed = true;
@@ -3669,28 +5108,18 @@ public final class PhoneOS {
 	// ------------------------------------------------------------------ scroll.in (1.4)
 
 	/** Troca os apps à vista (o scroll.in some e aparece); o app aberto continua aberto, ou fecha se sumiu. */
-	private void updateApps(boolean feedVisible) {
-		List<App> next = visibleApps(feedVisible);
-		if (next.equals(apps)) {
+	private void updateApps() {
+		List<App> next = visibleApps(data.feedAvailable, (data.weatherFlags & PhonePayloads.WEATHER_AVAILABLE) != 0);
+		if (next.equals(allApps)) {
 			return;
 		}
 		String open = openApp >= 0 ? apps.get(openApp).id() : null;
-		apps = next;
-		openApp = -1;
-		if (open != null) {
-			for (int i = 0; i < apps.size(); i++) {
-				if (apps.get(i).id().equals(open)) {
-					openApp = i;
-				}
-			}
-			if (openApp < 0) {
-				appOpen.snap(0);
-				modal = null;
-			}
+		allApps = next;
+		if (open != null && pageOf(open) >= 0) {
+			homePage = pageOf(open);
 		}
+		rebuildApps(true);
 		homeFocus = null;
-		pressedIcon = -1;
-		dirty = true;
 	}
 
 	/** Aviso do scroll.in sem erro (denúncia enviada). */
@@ -3699,9 +5128,9 @@ public final class PhoneOS {
 		playSound(PhoneSound.CONTACT_SAVED);
 	}
 
-	/** O ícone desse app está na tela inicial? (testes: o scroll.in só aparece com servidor que o tem) */
+	/** O app está na tela inicial, em qualquer página? (testes: o scroll.in só aparece com servidor que o tem) */
 	public boolean appVisible(String id) {
-		return apps.stream().anyMatch(a -> a.id().equals(id));
+		return allApps.stream().anyMatch(a -> a.id().equals(id));
 	}
 
 	/** Ids das publicações do feed já baixadas, do mais novo ao mais antigo (testes). */
@@ -3720,7 +5149,7 @@ public final class PhoneOS {
 		data.profile.clear();
 		data.profile.author = "";
 		data.feedComments.clear();
-		updateApps(false);
+		updateApps();
 	}
 
 	/** O servidor diz se o scroll.in existe aqui (sem isto o ícone nem aparece), os limites e quem é o próprio jogador no feed. */
@@ -3738,7 +5167,7 @@ public final class PhoneOS {
 			data.profile.clear();
 			data.feedComments.clear();
 		}
-		updateApps(available);
+		updateApps();
 		dirty = true;
 	}
 
@@ -3936,6 +5365,7 @@ public final class PhoneOS {
 			}
 		}
 		callView = call.state == PhoneData.CALL_NONE ? PhoneData.CallView.NONE : new PhoneData.CallView(call.id, call.state, call.reason, call.muted, joined);
+		publishRing();
 	}
 
 	/** O que o áudio e o HUD precisam da ligação; pode ser lido a qualquer momento, sem a trava. */
@@ -4160,6 +5590,71 @@ public final class PhoneOS {
 		g.setClip(clip);
 	}
 
+	// ---- páginas da tela inicial (1.7)
+
+	private boolean pressedHome;
+	private float homeDownX, homeDownY;
+
+	/** Caixa das bolinhas de página {x, y, w, h}: centradas, logo acima do dock (ou no pé da tela); null com uma página só. */
+	private float[] pageDotsBox() {
+		int pages = homePages();
+		if (pages < 2) {
+			return null;
+		}
+		float[] own = theme.pageDotsBox(this);
+		if (own != null) {
+			return own;
+		}
+		float[] screen = theme.screen();
+		float top = screen[1] + screen[3] - 30;
+		for (int i = 0; i < apps.size(); i++) {
+			if (apps.get(i).dock()) {
+				float[] r = theme.iconBox(this, i);
+				if (r == null) {
+					r = iconRect(i);
+				}
+				if (r != null) {
+					top = Math.min(top, r[1] - 16);
+				}
+			}
+		}
+		float w = pages * PAGE_DOT_GAP + 12;
+		return new float[] {screen[0] + screen[2] / 2f - w / 2f, top, w, 14};
+	}
+
+	private static final float PAGE_DOT_GAP = 14;
+
+	/** A bolinha de página tocada; -1 fora delas. */
+	private int pageDotAt(float x, float y) {
+		float[] b = pageDotsBox();
+		if (b == null || y < b[1] - 4 || y > b[1] + b[3] + 4 || x < b[0] || x > b[0] + b[2]) {
+			return -1;
+		}
+		return Math.max(0, Math.min(homePages() - 1, (int) ((x - b[0]) / b[2] * homePages())));
+	}
+
+	private void drawPageDots(Graphics2D g) {
+		if (openApp >= 0 && appOpen.value > 0.98 || unlock.value < 0.5 || theme.pageDotsBox(this) != null) {
+			return;
+		}
+		float[] b = pageDotsBox();
+		if (b == null) {
+			return;
+		}
+		float alpha = (float) Math.max(0, Math.min(1, 1 - (openApp >= 0 ? appOpen.value : 0))) * (float) Math.min(1, unlock.value);
+		int pages = homePages();
+		float cy = b[1] + b[3] / 2f;
+		for (int p = 0; p < pages; p++) {
+			float cx = b[0] + 6 + PAGE_DOT_GAP * p + PAGE_DOT_GAP / 2f;
+			boolean on = p == homePage;
+			float r = on ? 3.4f : 2.6f;
+			g.setColor(new Color(0, 0, 0, Math.round(70 * alpha)));
+			g.fill(new java.awt.geom.Ellipse2D.Float(cx - r - 0.8f, cy - r - 0.8f, (r + 0.8f) * 2, (r + 0.8f) * 2));
+			g.setColor(new Color(255, 255, 255, Math.round((on ? 245 : 140) * alpha)));
+			g.fill(new java.awt.geom.Ellipse2D.Float(cx - r, cy - r, r * 2, r * 2));
+		}
+	}
+
 	private void renderFrame(Graphics2D g, float pixelScale) {
 		videoSurface = null;
 		renderScale = pixelScale;
@@ -4175,6 +5670,7 @@ public final class PhoneOS {
 		g.setComposite(src);
 
 		theme.render(g, this, pixelScale);
+		drawPageDots(g);
 		drawBadge(g);
 		drawWelcome(g);
 		drawCall(g);
@@ -4203,7 +5699,7 @@ public final class PhoneOS {
 	 * tem conteúdo (o tema então mostra o "Em breve").
 	 */
 	boolean drawApp(Graphics2D g, App app, float[] body, Color accent) {
-		AppContent content = contents.get(app.id());
+		AppContent content = still && stillActivity != PhonePayloads.ACTIVITY_HOME ? stillContent : contents.get(app.id());
 		if (content == null) {
 			return false;
 		}
@@ -4321,10 +5817,34 @@ public final class PhoneOS {
 	 * ({@link #FACE_W} x {@link #FACE_H}) vezes a escala.
 	 */
 	public static java.awt.image.BufferedImage renderStill(String themeId, float pixelScale) {
+		return renderStill(themeId, PhonePayloads.ACTIVITY_HOME, pixelScale);
+	}
+
+	/**
+	 * Imagem parada de uma atividade (1.7, {@code PhonePayloads.ACTIVITY_*}): o app certo do tema com um desenho genérico no lugar do conteúdo
+	 * ({@link StillContent}), ou a tela de ligação sem nome nem número. Nada do jogador: o PhoneOS é novo, sem dados.
+	 */
+	public static java.awt.image.BufferedImage renderStill(String themeId, int activity, float pixelScale) {
 		PhoneOS os = new PhoneOS();
 		os.still = true;
+		os.stillActivity = activity < 0 || activity > PhonePayloads.MAX_ACTIVITY ? PhonePayloads.ACTIVITY_HOME : activity;
+		os.stillContent = new StillContent(os.stillActivity);
 		os.switchTheme(themeId);
 		os.setAwake(true);
+		switch (os.stillActivity) {
+			case PhonePayloads.ACTIVITY_CALL -> stillCall(os.data.call);
+			case PhonePayloads.ACTIVITY_CAMERA, PhonePayloads.ACTIVITY_RECORDING -> os.launch("camera");
+			case PhonePayloads.ACTIVITY_MESSAGES -> os.launch("messages");
+			case PhonePayloads.ACTIVITY_MAP -> os.launch("map");
+			case PhonePayloads.ACTIVITY_FEED -> {
+				// O ícone do scroll.in só existe com o servidor avisando; aqui não há servidor.
+				os.data.feedAvailable = true;
+				os.updateApps();
+				os.launch("feed");
+			}
+			default -> {
+			}
+		}
 		for (int i = 0; i < 240; i++) {
 			os.step(1 / 60.0);
 		}
@@ -4342,6 +5862,21 @@ public final class PhoneOS {
 
 	/** Imagem parada (ver {@link #renderStill}): sem relógio. */
 	private boolean still;
+	private int stillActivity;
+	private AppContent stillContent;
+
+	/** Imagem parada (ligação vista de fora: sem nome nem número). */
+	boolean isStill() {
+		return still;
+	}
+
+	/** Uma ligação em andamento sem ninguém (a tela de ligação vista de fora). */
+	private static void stillCall(PhoneData.Call call) {
+		call.id = 1;
+		call.state = PhoneData.CALL_ACTIVE;
+		call.voice = true;
+		call.parts = List.of(new PhoneData.CallPart("", true, true, false));
+	}
 
 	String clockText() {
 		if (still) {

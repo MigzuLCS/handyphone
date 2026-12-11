@@ -22,6 +22,8 @@ public final class PhonePayloads {
 	 * então uma foto (até 200 KB) viaja em partes pequenas e numeradas.
 	 */
 	public static final int MAX_CHUNK = 16 * 1024;
+	/** A onda de uma mensagem de voz (1.7; {@code HpVoice.WAVE_BARS} barras, com folga). */
+	public static final int MAX_WAVE = 128;
 	/** Quem está enviando: a câmera do celular ou um arquivo do computador (declarado pelo cliente, não é garantia). */
 	public static final int SOURCE_CAMERA = 0, SOURCE_IMPORT = 1;
 	/** Maior PNG de tile que o servidor envia (e o cliente aceita). */
@@ -1644,6 +1646,64 @@ public final class PhonePayloads {
 		}
 	}
 
+	// ------------------------------------------------------------------ o que o celular está fazendo, visto de fora (1.7)
+
+	/**
+	 * O que a tela mostra, para os outros verem (só com "Mostrar o que estou fazendo" em Ajustes > Privacidade): sempre genérico, nunca o
+	 * conteúdo. {@link #ACTIVITY_HOME} = a tela inicial (a mesma imagem de "só o celular").
+	 */
+	public static final int ACTIVITY_HOME = 0, ACTIVITY_CALL = 1, ACTIVITY_CAMERA = 2, ACTIVITY_RECORDING = 3, ACTIVITY_MESSAGES = 4,
+		ACTIVITY_MAP = 5, ACTIVITY_FEED = 6, MAX_ACTIVITY = 6;
+
+	/** O que a tela deste jogador mostra agora (cliente -> servidor), só quando muda. */
+	public record PhoneActivity(int activity) implements Payload {
+		public static final PacketType<PhoneActivity> TYPE = PacketType.of("phone_activity", PhoneActivity::new);
+
+		private PhoneActivity(PhoneBuf buf) {
+			this(buf.readVarInt());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarInt(activity);
+		}
+
+		@Override
+		public PacketType<PhoneActivity> type() {
+			return TYPE;
+		}
+	}
+
+	/** O que a tela de um jogador mostra (UUID em duas metades). */
+	public record ActivityEntry(long uuidHigh, long uuidLow, int activity) {
+	}
+
+	/**
+	 * Mudanças no que as telas dos jogadores perto mostram (servidor -> cliente; só a quem anuncia o canal, junto do {@link PhonePoses}).
+	 * Quem guardou o celular sai pelo {@link PhonePoses} ("guardado" apaga o resto).
+	 */
+	public record PhoneActivities(List<ActivityEntry> entries) implements Payload {
+		public static final PacketType<PhoneActivities> TYPE = PacketType.of("phone_activities", PhoneActivities::new);
+
+		private PhoneActivities(PhoneBuf buf) {
+			this(readList(buf, b -> new ActivityEntry(b.readLong(), b.readLong(), b.readVarInt())));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			writeList(buf, entries, (b, e) -> {
+				b.writeLong(e.uuidHigh());
+				b.writeLong(e.uuidLow());
+				b.writeVarInt(e.activity());
+			});
+		}
+
+		@Override
+		public PacketType<PhoneActivities> type() {
+			return TYPE;
+		}
+	}
+
 	// ------------------------------------------------------------------ scroll.in (1.4: fotos públicas)
 
 	/** Tamanho máximo da legenda de uma publicação e de um comentário. */
@@ -2256,6 +2316,274 @@ public final class PhonePayloads {
 		}
 	}
 
+	// ------------------------------------------------------------------ mensagens de voz (1.7)
+
+	/**
+	 * Uma mensagem de voz: o id (o mesmo campo de foto da {@link MessageEntry}), a duração, a onda ({@code HpVoice.WAVE_BARS} barras) e se
+	 * foi ouvida: para quem mandou, por todos os outros da conversa; para quem recebeu, por ele mesmo.
+	 */
+	public record VoiceEntry(long id, int durationMs, byte[] wave, boolean heard) {
+	}
+
+	/**
+	 * As regras das mensagens de voz do servidor (1.7), na entrada e quando mudam. Sem este pacote (servidor antigo) o celular esconde o
+	 * botão de microfone.
+	 */
+	public record VoiceInfo(boolean enabled, int maxSeconds) implements Payload {
+		public static final PacketType<VoiceInfo> TYPE = PacketType.of("voice_info", VoiceInfo::new);
+
+		private VoiceInfo(PhoneBuf buf) {
+			this(buf.readBoolean(), buf.readVarInt());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeBoolean(enabled);
+			buf.writeVarInt(maxSeconds);
+		}
+
+		@Override
+		public PacketType<VoiceInfo> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * Começa o envio de uma mensagem de voz para uma conversa (1.7): os bytes do arquivo HPVOICE em {@link UploadChunk}s e um
+	 * {@link UploadEnd}, como uma foto. A resposta é um {@link UploadResult}; dando certo, a mensagem já foi postada.
+	 */
+	public record VoiceUploadBegin(int token, int size, long conversation) implements Payload {
+		public static final PacketType<VoiceUploadBegin> TYPE = PacketType.of("voice_upload_begin", VoiceUploadBegin::new);
+
+		private VoiceUploadBegin(PhoneBuf buf) {
+			this(buf.readVarInt(), buf.readVarInt(), buf.readVarLong());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarInt(token);
+			buf.writeVarInt(size);
+			buf.writeVarLong(conversation);
+		}
+
+		@Override
+		public PacketType<VoiceUploadBegin> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * "Estes ids são mensagens de voz" (1.7): vai antes de um {@link Messages} que as mostra, e de novo quando muda o "ouvida". Só para
+	 * celulares que conhecem o pacote (um celular antigo recebe a mensagem como texto). Até {@code MAX_LIST} por pacote.
+	 */
+	public record VoiceMeta(List<VoiceEntry> voices) implements Payload {
+		public static final PacketType<VoiceMeta> TYPE = PacketType.of("voice_meta", VoiceMeta::new);
+
+		private VoiceMeta(PhoneBuf buf) {
+			this(readList(buf, b -> new VoiceEntry(b.readVarLong(), b.readVarInt(), b.readByteArray(MAX_WAVE), b.readBoolean())));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			writeList(buf, voices, (b, v) -> {
+				b.writeVarLong(v.id());
+				b.writeVarInt(v.durationMs());
+				b.writeByteArray(v.wave());
+				b.writeBoolean(v.heard());
+			});
+		}
+
+		@Override
+		public PacketType<VoiceMeta> type() {
+			return TYPE;
+		}
+	}
+
+	/** Pede o arquivo de uma mensagem de voz (1.7). A resposta vem em {@link VoiceData}, ou {@link PhotoUnavailable}. */
+	public record VoiceGet(long id) implements Payload {
+		public static final PacketType<VoiceGet> TYPE = PacketType.of("voice_get", VoiceGet::new);
+
+		private VoiceGet(PhoneBuf buf) {
+			this(buf.readVarLong());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(id);
+		}
+
+		@Override
+		public PacketType<VoiceGet> type() {
+			return TYPE;
+		}
+	}
+
+	/** Uma parte (numerada) do arquivo de uma mensagem de voz pedida pelo celular (1.7). */
+	public record VoiceData(long id, int index, int count, byte[] data) implements Payload {
+		public static final PacketType<VoiceData> TYPE = PacketType.of("voice_data", VoiceData::new);
+
+		private VoiceData(PhoneBuf buf) {
+			this(buf.readVarLong(), buf.readVarInt(), buf.readVarInt(), buf.readByteArray(MAX_CHUNK));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(id);
+			buf.writeVarInt(index);
+			buf.writeVarInt(count);
+			buf.writeByteArray(data);
+		}
+
+		@Override
+		public PacketType<VoiceData> type() {
+			return TYPE;
+		}
+	}
+
+	/** "Ouvi a mensagem de voz {@code seq} desta conversa" (1.7): o servidor marca e avisa quem mandou. */
+	public record VoiceHeard(long conversation, int seq) implements Payload {
+		public static final PacketType<VoiceHeard> TYPE = PacketType.of("voice_heard", VoiceHeard::new);
+
+		private VoiceHeard(PhoneBuf buf) {
+			this(buf.readVarLong(), buf.readVarInt());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(conversation);
+			buf.writeVarInt(seq);
+		}
+
+		@Override
+		public PacketType<VoiceHeard> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * "Nestas conversas a última mensagem é de voz" (1.7), como o {@link ConvLastClips}: a lista diz "Mensagem de voz" em vez de "Foto".
+	 */
+	public record ConvLastVoices(List<LastClip> voices) implements Payload {
+		public static final PacketType<ConvLastVoices> TYPE = PacketType.of("conv_last_voice", ConvLastVoices::new);
+
+		private ConvLastVoices(PhoneBuf buf) {
+			this(readList(buf, b -> new LastClip(b.readVarLong(), b.readVarInt())));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			writeList(buf, voices, (b, c) -> {
+				b.writeVarLong(c.conversation());
+				b.writeVarInt(c.seq());
+			});
+		}
+
+		@Override
+		public PacketType<ConvLastVoices> type() {
+			return TYPE;
+		}
+	}
+
+	/** Estados do "digitando" (1.7). */
+	public static final int TYPING_NONE = 0, TYPING_TEXT = 1, TYPING_VOICE = 2;
+
+	/**
+	 * "Estou digitando (ou gravando áudio) nesta conversa" (1.7). O celular manda quando muda e repete a cada ~3 s enquanto dura; quem
+	 * recebe esquece sozinho depois de alguns segundos sem repetição. Nada vai para o disco.
+	 */
+	public record Typing(long conversation, int state) implements Payload {
+		public static final PacketType<Typing> TYPE = PacketType.of("typing", Typing::new);
+
+		private Typing(PhoneBuf buf) {
+			this(buf.readVarLong(), buf.readVarInt());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(conversation);
+			buf.writeVarInt(state);
+		}
+
+		@Override
+		public PacketType<Typing> type() {
+			return TYPE;
+		}
+	}
+
+	// ------------------------------------------------------------------ clima (1.7)
+
+	/** Bits de {@link WeatherInfo#flags}. */
+	public static final int WEATHER_AVAILABLE = 1, WEATHER_HAS_WEATHER = 2, WEATHER_CYCLE = 4, WEATHER_RAINING = 8, WEATHER_THUNDERING = 16,
+		WEATHER_FORECAST = 32, WEATHER_DAYLIGHT = 64;
+	/** {@link WeatherInfo#precipitation}: o que cai do céu onde o jogador está. */
+	public static final int PRECIP_NONE = 0, PRECIP_RAIN = 1, PRECIP_SNOW = 2;
+
+	/** O app Clima está aberto: manda o tempo agora e avisa quando mudar (por um minuto; o celular repete enquanto o app está aberto). */
+	public record WeatherGet() implements Payload {
+		public static final PacketType<WeatherGet> TYPE = PacketType.of("weather_get", WeatherGet::new);
+
+		private WeatherGet(PhoneBuf buf) {
+			this();
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+		}
+
+		@Override
+		public PacketType<WeatherGet> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * O tempo do mundo onde o jogador está (1.7): estado, os relógios do clima do jogo (em tiques; -1 quando o dono do servidor esconde a
+	 * previsão), a hora do mundo e o que cai do céu ali. O celular calcula a previsão a partir disso.
+	 */
+	public record WeatherInfo(int flags, int precipitation, int clearTime, int rainTime, int thunderTime, long dayTime) implements Payload {
+		public static final PacketType<WeatherInfo> TYPE = PacketType.of("weather_info", WeatherInfo::new);
+
+		private WeatherInfo(PhoneBuf buf) {
+			this(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarLong());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarInt(flags);
+			buf.writeVarInt(precipitation);
+			buf.writeVarInt(clearTime);
+			buf.writeVarInt(rainTime);
+			buf.writeVarInt(thunderTime);
+			buf.writeVarLong(dayTime);
+		}
+
+		@Override
+		public PacketType<WeatherInfo> type() {
+			return TYPE;
+		}
+	}
+
+	/** O servidor repassa: {@code number} está digitando ({@link #TYPING_TEXT}), gravando ({@link #TYPING_VOICE}) ou parou, nesta conversa. */
+	public record TypingState(long conversation, String number, int state) implements Payload {
+		public static final PacketType<TypingState> TYPE = PacketType.of("typing_state", TypingState::new);
+
+		private TypingState(PhoneBuf buf) {
+			this(buf.readVarLong(), buf.readUtf(MAX_NUMBER), buf.readVarInt());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(conversation);
+			buf.writeUtf(number, MAX_NUMBER);
+			buf.writeVarInt(state);
+		}
+
+		@Override
+		public PacketType<TypingState> type() {
+			return TYPE;
+		}
+	}
+
 	/** Pacotes do servidor para o celular, na ordem em que a plataforma os registra. */
 	public static final List<PacketType<?>> TO_CLIENT = List.of(
 		Sync.TYPE,
@@ -2291,7 +2619,14 @@ public final class PhonePayloads {
 		ClipGallery.TYPE,
 		ClipData.TYPE,
 		ClipMeta.TYPE,
-		ConvLastClips.TYPE
+		ConvLastClips.TYPE,
+		VoiceInfo.TYPE,
+		VoiceMeta.TYPE,
+		VoiceData.TYPE,
+		ConvLastVoices.TYPE,
+		TypingState.TYPE,
+		WeatherInfo.TYPE,
+		PhoneActivities.TYPE
 	);
 
 	/** Pacotes do celular para o servidor, na ordem em que a plataforma os registra. */
@@ -2345,7 +2680,13 @@ public final class PhonePayloads {
 		AvatarGet.TYPE,
 		AvatarEligibleGet.TYPE,
 		ClipUploadBegin.TYPE,
-		ClipGet.TYPE
+		ClipGet.TYPE,
+		VoiceUploadBegin.TYPE,
+		VoiceGet.TYPE,
+		VoiceHeard.TYPE,
+		Typing.TYPE,
+		WeatherGet.TYPE,
+		PhoneActivity.TYPE
 	);
 
 	/** Um pacote do celular: sabe o próprio tipo e se escreve no formato do jogo. */

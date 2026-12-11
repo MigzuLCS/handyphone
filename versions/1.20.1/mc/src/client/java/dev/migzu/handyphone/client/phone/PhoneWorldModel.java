@@ -46,6 +46,10 @@ public final class PhoneWorldModel {
 	 */
 	public static final Map<UUID, int[]> REMOTE = new HashMap<>();
 
+	/** O que a tela dos outros mostra (1.7, {@code PhonePayloads.ACTIVITY_*}), como o servidor contou; só de quem escolheu "O que faço".
+	 * Mesma thread e mesma vida do {@link #REMOTE}. */
+	public static final Map<UUID, Integer> ACTIVITY = new HashMap<>();
+
 	private PhoneWorldModel() {
 	}
 
@@ -60,7 +64,7 @@ public final class PhoneWorldModel {
 		if (player == mc.player) {
 			// O próprio jogador (F5) sempre se vê com o celular; a opção de privacidade vale só para os outros.
 			pose = localPose();
-			theme = localTheme();
+			theme = screenCode(Math.max(0, localTheme()), localActivity);
 			if (pose == SELFIE && PhoneLens.selfie()) {
 				// Na própria selfie o celular está onde fica a câmera: só o braço esticado aparece (como numa selfie de verdade).
 				theme = HIDDEN_PHONE;
@@ -71,7 +75,7 @@ public final class PhoneWorldModel {
 				return null;
 			}
 			pose = remote[0];
-			theme = remote[1];
+			theme = screenCode(remote[1], ACTIVITY.getOrDefault(player.getUUID(), 0));
 		}
 		if (pose == NONE || player.isInvisible() || player.isSpectator()) {
 			return null;
@@ -119,8 +123,20 @@ public final class PhoneWorldModel {
 				int pose = e.pose();
 				if (pose <= NONE || pose > PhonePayloads.MAX_POSE) {
 					REMOTE.remove(id);
+					ACTIVITY.remove(id);
 				} else {
 					REMOTE.put(id, new int[] {pose, e.theme()});
+				}
+			}
+		});
+		ClientNet.receive(PhonePayloads.PhoneActivities.TYPE, packet -> {
+			for (PhonePayloads.ActivityEntry e : packet.entries()) {
+				UUID id = new UUID(e.uuidHigh(), e.uuidLow());
+				int act = e.activity() < 0 || e.activity() > PhonePayloads.MAX_ACTIVITY ? 0 : e.activity();
+				if (act == 0) {
+					ACTIVITY.remove(id);
+				} else {
+					ACTIVITY.put(id, act);
 				}
 			}
 		});
@@ -132,6 +148,9 @@ public final class PhoneWorldModel {
 		sinceSent = 0;
 		noneRepeated = false;
 		REMOTE.clear();
+		ACTIVITY.clear();
+		sentActivity = -1;
+		localActivity = 0;
 	}
 
 	/**
@@ -142,7 +161,8 @@ public final class PhoneWorldModel {
 		if (mc.getConnection() == null || mc.player == null) {
 			return;
 		}
-		int pose = PhoneController.INSTANCE.os.settings().showToOthers() ? localPose() : NONE;
+		sendActivity();
+		int pose = PhoneController.INSTANCE.os.settings().othersView() != dev.migzu.handyphone.client.os.PhoneSettings.VIEW_HIDDEN ? localPose() : NONE;
 		int theme = pose == NONE ? 0 : Math.max(0, localTheme());
 		int code = pose * 16 + theme;
 		sinceSent++;
@@ -165,6 +185,34 @@ public final class PhoneWorldModel {
 	}
 
 	// ------------------------------------------------------------------ desenho
+
+	/** O que a nossa tela mostra para os outros (só com "O que faço"; senão a tela inicial) e o que o servidor já sabe (-1 = nada). */
+	private static int localActivity, sentActivity = -1;
+
+	/** Tema (8 bits de baixo) e atividade juntos: o código que {@link PhoneDisplay#stillTexture} recebe. */
+	static int screenCode(int theme, int activity) {
+		return theme | activity << 8;
+	}
+
+	/**
+	 * 1.7: a atividade da tela (Ajustes > Privacidade > "O que faço"), mandada só quando muda. Servidor sem o canal (antigo, ou sem o mod):
+	 * nada é mandado, e o F5 mostra a mesma coisa que os outros veriam.
+	 */
+	private static void sendActivity() {
+		PhoneOS os = PhoneController.INSTANCE.os;
+		int act = PhonePayloads.ACTIVITY_HOME;
+		if (os.settings().othersView() == dev.migzu.handyphone.client.os.PhoneSettings.VIEW_ACTIVITY && localPose() != NONE) {
+			synchronized (os) {
+				act = os.activity();
+			}
+		}
+		localActivity = act;
+		if (act == sentActivity || !ClientNet.canSend(PhonePayloads.PhoneActivity.TYPE)) {
+			return;
+		}
+		ClientNet.send(new PhonePayloads.PhoneActivity(act));
+		sentActivity = act;
+	}
 
 	/** Pose do braço da mão principal, por cima da que o jogo calculou (chamado no fim de {@code HumanoidModel.setupAnim}). */
 	public static void poseArm(HumanoidModel<?> model, LivingEntity entity) {

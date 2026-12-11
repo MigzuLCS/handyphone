@@ -36,6 +36,8 @@ public final class PhotoCodec {
 	public static final int FORMAT_JPEG = 1;
 	/** Clipe de vídeo HPCLIP (1.6; ver {@code clip.HpClip}). Só o armazenamento usa: não é um formato de foto ({@link #knownFormat} é falso). */
 	public static final int FORMAT_CLIP = 2;
+	/** Mensagem de voz HPVOICE (1.7; ver {@code clip.HpVoice}). Só o armazenamento usa, sem miniatura. */
+	public static final int FORMAT_VOICE = 3;
 
 	/** Lado maior de uma foto guardada, em pixels. */
 	public static final int MAX_DIM = 640;
@@ -84,7 +86,7 @@ public final class PhotoCodec {
 	}
 
 	public static String extension(int format) {
-		return format == FORMAT_JPEG ? "jpg" : format == FORMAT_CLIP ? "hpclip" : "bin";
+		return format == FORMAT_JPEG ? "jpg" : format == FORMAT_CLIP ? "hpclip" : format == FORMAT_VOICE ? "hpvoice" : "bin";
 	}
 
 	public static boolean knownFormat(int format) {

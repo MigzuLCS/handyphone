@@ -37,7 +37,10 @@ public final class HandyPhoneNeoClient implements ClientPlatform {
 
 	public static void init(IEventBus modBus, IEventBus gameBus) {
 		HandyPhoneMc.setPlatform(new HandyPhoneNeoClient());
-		modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(HandyPhoneMc.EXPAND_KEY));
+		modBus.addListener((RegisterKeyMappingsEvent event) -> {
+			event.register(HandyPhoneMc.EXPAND_KEY);
+			event.register(HandyPhoneMc.SOUND_MODE_KEY);
+		});
 		modBus.addListener((RegisterGuiLayersEvent event) -> {
 			event.registerAboveAll(HandyPhoneMc.id("location_hud"), RouteHud::render);
 			event.registerAboveAll(HandyPhoneMc.id("call_hud"), CallHud::render);

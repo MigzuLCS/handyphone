@@ -48,6 +48,71 @@ public final class PhoneData {
 	 */
 	public final Map<Long, Integer> lastClips = new java.util.HashMap<>();
 
+	/** Mensagens de voz (1.7): o servidor aceita? (falso em servidor antigo e sem o Simple Voice Chat no servidor) */
+	public boolean voiceEnabled;
+	/**
+	 * Clima (1.7): o último retrato do servidor ({@code PhonePayloads.WEATHER_*}; relógios -1 = previsão escondida), quando chegou (relógio
+	 * do celular) e a previsão calculada dele (null enquanto calcula).
+	 */
+	public int weatherFlags, weatherPrecip;
+	public int weatherClear = -1, weatherRain = -1, weatherThunder = -1;
+	public long weatherDayTime, weatherAt;
+	public volatile WeatherForecast.Result forecast;
+	/** Duração máxima de uma mensagem de voz neste servidor, em segundos. */
+	public int voiceMaxSeconds = 60;
+
+	/** Uma mensagem de voz vista numa conversa: duração (0 = expirou), onda (0..255 por barra) e se foi ouvida. */
+	public record VoiceNote(int durationMs, byte[] wave, boolean heard) {
+		public boolean expired() {
+			return durationMs <= 0;
+		}
+	}
+
+	/** Mensagens de voz das conversas (o servidor avisa com {@code voice_meta}): id -> dados. Até 2000. */
+	public final java.util.LinkedHashMap<Long, VoiceNote> voiceMeta = new java.util.LinkedHashMap<>(64, 0.75f, true) {
+		@Override
+		protected boolean removeEldestEntry(java.util.Map.Entry<Long, VoiceNote> eldest) {
+			return size() > 2000;
+		}
+	};
+
+	/** Conversas cuja última mensagem é de voz ({@code conv_last_voice}): id da conversa -> número da mensagem. */
+	public final Map<Long, Integer> lastVoices = new java.util.HashMap<>();
+
+	/** Quem está digitando (1.7): conversa -> número -> estado (1 texto, 2 áudio) e até quando vale (em {@code PhoneOS.time}). */
+	public record Typing(int state, double until) {
+	}
+
+	public final Map<Long, Map<String, Typing>> typing = new java.util.HashMap<>();
+
+	/** Quem digita nesta conversa (o primeiro, se forem vários), ou null. */
+	public Map.Entry<String, Typing> typingFirst(Conversation c) {
+		Map<String, Typing> who = typing.get(c.id);
+		return who == null || who.isEmpty() ? null : who.entrySet().iterator().next();
+	}
+
+	/** O texto do "digitando" de uma conversa, ou null. {@code named}: com o nome (grupo e cabeçalho do grupo). */
+	public String typingText(Conversation c, boolean named) {
+		Map<String, Typing> who = typing.get(c.id);
+		if (who == null || who.isEmpty()) {
+			return null;
+		}
+		if (who.size() > 1) {
+			return Lang.t("handyphone.typing.several");
+		}
+		Map.Entry<String, Typing> e = who.entrySet().iterator().next();
+		boolean voice = e.getValue().state() == 2;
+		if (named) {
+			return Lang.t(voice ? "handyphone.typing.named_recording" : "handyphone.typing.named_typing", displayName(e.getKey()));
+		}
+		return Lang.t(voice ? "handyphone.typing.recording" : "handyphone.typing.typing");
+	}
+
+	/** O id (de uma mensagem) é de voz? Devolve os dados, ou null. */
+	public VoiceNote voice(long id) {
+		return id == 0 ? null : voiceMeta.get(id);
+	}
+
 	/** O id (de uma foto numa mensagem ou publicação) é um clipe de vídeo? Devolve os dados dele, ou null. */
 	public GalleryClip clip(long id) {
 		if (id == 0) {
@@ -525,13 +590,26 @@ public final class PhoneData {
 		return false;
 	}
 
+	/** A última mensagem da conversa é de voz? (como {@link #lastIsClip}) */
+	boolean lastIsVoice(Conversation c) {
+		Integer seq = lastVoices.get(c.id);
+		if (seq != null && seq == c.lastSeq) {
+			return true;
+		}
+		if (!c.messages.isEmpty()) {
+			Message m = c.messages.get(c.messages.size() - 1);
+			return m.seq() == c.lastSeq && voice(m.photo()) != null;
+		}
+		return false;
+	}
+
 	/** O texto que a lista mostra como última mensagem de uma conversa. */
 	public String lastPreview(Conversation c) {
 		if (c.lastSender.isEmpty() && (c.lastText.startsWith(SYSTEM_LEFT) || c.lastText.startsWith(SYSTEM_CALL))) {
 			return systemText(c.lastText);
 		}
 		String text = c.lastLocation ? Lang.t("handyphone.preview.location")
-			: c.lastText.isEmpty() && c.lastPhoto ? Lang.t(lastIsClip(c) ? "handyphone.preview.clip" : "handyphone.preview.photo") : c.lastText;
+			: c.lastText.isEmpty() && c.lastPhoto ? Lang.t(lastIsVoice(c) ? "handyphone.preview.voice" : lastIsClip(c) ? "handyphone.preview.clip" : "handyphone.preview.photo") : c.lastText;
 		if (text.isEmpty()) {
 			return Lang.t("handyphone.preview.empty");
 		}

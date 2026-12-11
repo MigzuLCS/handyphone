@@ -65,7 +65,19 @@ final class PaperPlatform implements PhonePlatform {
 	@Override
 	public Path worldRoot() {
 		// A raiz do save (./world), o mesmo que o LevelResource.ROOT do Fabric; getWorldContainer() é obsoleto e getWorldPath() é da dimensão.
-		return Bukkit.getServer().getLevelDirectory();
+		// O Server.getLevelDirectory() só existe no Paper 26.x; no Paper 1.21.11 (mesmas fontes, versions/1.21.11/paper) a raiz é a pasta do
+		// mundo principal (no 1.21.x cada dimensão do Bukkit tem a sua pasta, e a do overworld é a raiz do save).
+		java.lang.reflect.Method levelDirectory;
+		try {
+			levelDirectory = org.bukkit.Server.class.getMethod("getLevelDirectory");
+		} catch (NoSuchMethodException e) {
+			return Bukkit.getWorlds().get(0).getWorldFolder().toPath();
+		}
+		try {
+			return (Path) levelDirectory.invoke(Bukkit.getServer());
+		} catch (ReflectiveOperationException e) {
+			throw new IllegalStateException("Couldn't read the world folder", e);
+		}
 	}
 
 	@Override
@@ -94,7 +106,9 @@ final class PaperPlatform implements PhonePlatform {
 
 	@Override
 	public PhonePlayer player(UUID uuid) {
-		return cached(Bukkit.getPlayer(uuid));
+		// Sem login no AuthMe (1.7.0), o jogador é tratado como offline.
+		Player player = Bukkit.getPlayer(uuid);
+		return player == null || !AuthGate.ok(player) ? null : cached(player);
 	}
 
 	@Override
@@ -102,6 +116,9 @@ final class PaperPlatform implements PhonePlatform {
 		Collection<? extends Player> online = Bukkit.getOnlinePlayers();
 		List<PhonePlayer> out = new ArrayList<>(online.size());
 		for (Player player : online) {
+			if (!AuthGate.ok(player)) {
+				continue;
+			}
 			out.add(cached(player));
 		}
 		return out;

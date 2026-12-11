@@ -67,6 +67,8 @@ public final class PhoneHandRenderer {
 	 * clipe (1.6) vem antes da tela: ela tem um furo transparente onde ele aparece, e o que o app desenha por cima do vídeo fica nela.
 	 */
 	private static final int ORDER_BODY = 0, ORDER_VIDEO = 1, ORDER_SCREEN = 2, ORDER_FOCUS = 3, ORDER_CURSOR = 4;
+	/** Fora da tela (1.7, {@link PhoneSide}): o cartão da música ao lado do aparelho e o indicador de volume, cada um na sua ordem. */
+	static final int ORDER_SIDE_CARD = 5, ORDER_SIDE_VOLUME = 6;
 
 	// Pose: {x, y, z, rotY, rotX, rotZ, altura}. x e as rotações em Y/Z são espelhados para canhotos.
 	private static final float[] IDLE = {0.50f, -0.33f, -0.62f, -20f, -14f, 5f, 0.40f};
@@ -151,6 +153,11 @@ public final class PhoneHandRenderer {
 		float height = mix(IDLE[6], RAISED[6], EXPANDED[6], r, e);
 
 		poseStack.translate(x, y, z);
+		// Modo Vibrar (1.7): o aparelho treme um pouco numa notificação ou com uma ligação tocando.
+		float[] vibration = ctrl.os.vibrationOffset();
+		if (vibration[0] != 0f || vibration[1] != 0f) {
+			poseStack.translate(vibration[0], vibration[1], 0f);
+		}
 		poseStack.mulPose(Axis.YP.rotationDegrees(rotY));
 		poseStack.mulPose(Axis.XP.rotationDegrees(rotX));
 		poseStack.mulPose(Axis.ZP.rotationDegrees(rotZ));
@@ -177,7 +184,10 @@ public final class PhoneHandRenderer {
 		}
 
 		// A pilha de poses da mão ainda não inclui a rotação da câmera; as normais precisam dela.
-		submitModel(poseStack, collector, new Matrix3f(viewRot), lightCoords, PhoneDisplay.SCREEN_TEXTURE, ORDER_BODY, ORDER_SCREEN);
+		submitModel(poseStack, collector, new Matrix3f(viewRot), lightCoords, PhoneDisplay.SCREEN_TEXTURE, ORDER_BODY, ORDER_SCREEN,
+			PhoneSide.keys(ctrl));
+		// Fora da tela: indicador de volume e cartão "tocando agora" (1.7).
+		PhoneSide.submit(collector, poseStack, ctrl, pullProgress, m);
 		float hw = ASPECT / 2f;
 		submitVideo(collector, poseStack, ctrl.display, hw);
 		// Destaque da roda (celular na mão), no vidro: anima a cada quadro sem redesenhar a tela.
@@ -202,10 +212,25 @@ public final class PhoneHandRenderer {
 	 */
 	static void submitModel(PoseStack poseStack, SubmitNodeCollector collector, Matrix3f viewNormal, int lightCoords,
 		net.minecraft.resources.Identifier screenTexture, int bodyOrder, int screenOrder) {
+		submitModel(poseStack, collector, viewNormal, lightCoords, screenTexture, bodyOrder, screenOrder, null);
+	}
+
+	/** {@code keys}: as teclas de volume vivas (cor do tema, afundando ao clicar) no lugar das paradas da malha; null = as da malha. */
+	static void submitModel(PoseStack poseStack, SubmitNodeCollector collector, Matrix3f viewNormal, int lightCoords,
+		net.minecraft.resources.Identifier screenTexture, int bodyOrder, int screenOrder, java.util.List<PhoneMesh.Part> keys) {
 		// Corpo: malha sólida, sombreada pela normal de cada vértice.
 		collector.order(bodyOrder).submitCustomGeometry(poseStack, RenderTypes.text(PhoneDisplay.BODY_TEXTURE), (pose, buffer) -> {
-			for (PhoneMesh.Part part : MESH.parts) {
+			for (int i = 0; i < MESH.parts.size(); i++) {
+				if (keys != null && i >= MESH.volumeFrom && i < MESH.volumeTo) {
+					continue;
+				}
+				PhoneMesh.Part part = MESH.parts.get(i);
 				solid(viewNormal, pose, buffer, part.quads(), part.color(), lightCoords);
+			}
+			if (keys != null) {
+				for (PhoneMesh.Part part : keys) {
+					solid(viewNormal, pose, buffer, part.quads(), part.color(), lightCoords);
+				}
 			}
 		});
 		float hw = ASPECT / 2f;

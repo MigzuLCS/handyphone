@@ -33,6 +33,8 @@ public final class PhoneMesh {
 	}
 
 	public final List<Part> parts = new ArrayList<>();
+	/** As duas teclas de volume paradas (índices em {@link #parts}): a mão em primeira pessoa as troca pelas vivas ({@link PhoneSide}). */
+	public final int volumeFrom, volumeTo;
 
 	/** @param faceCornerRadius raio dos cantos da face da tela (a textura precisa usar o mesmo) */
 	public PhoneMesh(float halfWidth, float faceCornerRadius) {
@@ -41,8 +43,10 @@ public final class PhoneMesh {
 
 		// Lateral direita: dois botões de volume. Lateral esquerda: botão de ligar.
 		float bz0 = -t * 0.72f, bz1 = -t * 0.28f, out = 0.005f;
+		volumeFrom = parts.size();
 		box(BUTTON, w, 0.22f, bz0, w + out, 0.31f, bz1, 0f);
 		box(BUTTON, w, 0.10f, bz0, w + out, 0.19f, bz1, 0f);
+		volumeTo = parts.size();
 		box(BUTTON, -w - out, 0.12f, bz0, -w, 0.26f, bz1, 0f);
 
 		// Embaixo: entrada do carregador e furos do alto-falante.
@@ -115,6 +119,18 @@ public final class PhoneMesh {
 
 	/** Adiciona uma caixa; {@code spin} gira a caixa em torno do próprio centro, no eixo z (graus). */
 	private void box(int color, float x0, float y0, float z0, float x1, float y1, float z1, float spin) {
+		parts.add(new Part(color, boxQuads(x0, y0, z0, x1, y1, z1, spin)));
+	}
+
+	/** Só a face da frente (+z) de um retângulo: os sinais das teclas de volume. */
+	public static float[] frontQuad(float x0, float y0, float x1, float y1, float z) {
+		float[] q = new float[4 * STRIDE];
+		face(q, 0, 0, 0, 1, x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z);
+		return q;
+	}
+
+	/** Os 6 quads de uma caixa, com as normais. */
+	public static float[] boxQuads(float x0, float y0, float z0, float x1, float y1, float z1, float spin) {
 		float[] q = new float[6 * 4 * STRIDE];
 		int at = 0;
 		at = face(q, at, 0, 0, 1, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1);
@@ -135,7 +151,7 @@ public final class PhoneMesh {
 				q[i + 4] = nx * sin + ny * cos;
 			}
 		}
-		parts.add(new Part(color, q));
+		return q;
 	}
 
 	/** Um quad com a normal dada; os 4 cantos em sentido anti-horário vistos de fora. */

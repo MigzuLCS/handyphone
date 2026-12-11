@@ -64,7 +64,8 @@ final class PaperNet implements PluginMessageListener {
 			player.kick(Component.translatable("multiplayer.disconnect.invalid_packet", "Invalid packet"));
 			return;
 		}
-		if (!player.isOnline()) {
+		if (!player.isOnline() || !AuthGate.ok(player)) {
+			// Sem login no AuthMe (1.7.0): nada do celular dele vale ainda.
 			return;
 		}
 		try {

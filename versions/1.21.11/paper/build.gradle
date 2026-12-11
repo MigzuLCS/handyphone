@@ -1,0 +1,174 @@
+plugins {
+	id 'java-library'
+	id 'xyz.jpenilla.run-paper' version '3.1.0'
+}
+
+// O plugin Paper para o Minecraft 1.21.11, para servidores com jogadores no Fabric/NeoForge 1.21.11.
+// NÃO é cópia: compila as MESMAS fontes do paper/ (paper/src/main) e do common/src/main, só contra a paper-api 1.21.11 e em Java 21 (o Paper
+// 1.21.11 roda em Java 21). O plugin.yml é o mesmo, com api-version '1.21.11'. Jar: build/libs/handyphone-<versão>-paper-1.21.11.jar.
+layout.buildDirectory = rootProject.layout.projectDirectory.dir("build/paper1.21.11")
+
+def commonDir = rootProject.file("common")
+def paperDir = rootProject.file("paper")
+
+java {
+	toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+repositories {
+	mavenCentral()
+	maven { url = "https://repo.papermc.io/repository/maven-public/" }
+	exclusiveContent {
+		forRepository { maven { url = "https://maven.maxhenkel.de/repository/public" } }
+		filter { includeGroup "de.maxhenkel.voicechat" }
+	}
+	exclusiveContent {
+		forRepository { maven { url = "https://api.modrinth.com/maven" } }
+		filter { includeGroup "maven.modrinth" }
+	}
+}
+
+sourceSets {
+	main {
+		java.srcDirs = [new File(paperDir, "src/main/java"), new File(commonDir, "src/main/java")]
+		resources.srcDirs = [new File(paperDir, "src/main/resources"), new File(commonDir, "src/main/resources")]
+	}
+	testPlugin {
+		java.srcDirs = [new File(paperDir, "src/testplugin/java")]
+		resources.srcDirs = [new File(paperDir, "src/testplugin/resources")]
+		compileClasspath += main.output + main.compileClasspath
+		runtimeClasspath += main.output + main.runtimeClasspath
+	}
+}
+
+dependencies {
+	compileOnly "io.papermc.paper:paper-api:${project.paper12111_api_version}"
+	compileOnly "com.google.code.gson:gson:${project.gson_version}"
+	compileOnly "org.slf4j:slf4j-api:${project.slf4j_version}"
+	compileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+	compileOnly "xyz.jpenilla:squaremap-api:${project.squaremap_api_version}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 21
+	it.options.encoding = "UTF-8"
+}
+
+base {
+	archivesName = "handyphone-paper"
+}
+
+processResources {
+	def version = project.version
+	def apiVersion = project.paper12111_version
+	inputs.property "version", version
+	inputs.property "apiVersion", apiVersion
+	filesMatching("plugin.yml") {
+		expand "version": version, "apiVersion": apiVersion
+	}
+}
+
+processTestPluginResources {
+	def apiVersion = project.paper12111_version
+	inputs.property "apiVersion", apiVersion
+	filesMatching("plugin.yml") {
+		expand "apiVersion": apiVersion
+	}
+}
+
+jar {
+	archiveFileName = "handyphone-${project.version}-paper-${project.paper12111_version}.jar"
+	destinationDirectory = rootProject.layout.projectDirectory.dir("build/libs")
+	from(rootProject.file("LICENSE")) {
+		rename { "LICENSE_handyphone" }
+	}
+}
+
+// ./gradlew :paper1.21.11:runPaperServer [-Pvoice] [-Pmap]: pasta run/1.21.11-paper/, offline, porta 25573.
+tasks.named("runServer") {
+	enabled = false
+}
+tasks.register("runPaperServer", xyz.jpenilla.runpaper.task.RunServer) {
+	group = "run paper"
+	description = "Sobe um Paper ${project.paper12111_version} com o HandyPhone (-Pvoice, -Pmap opcionais)."
+	minecraftVersion(project.paper12111_version)
+	runDirectory = rootProject.layout.projectDirectory.dir("run/1.21.11-paper")
+	pluginJars.from(tasks.named("jar").flatMap { it.archiveFile })
+	systemProperty("com.mojang.eula.agree", "true")
+	minHeapSize = "1G"
+	maxHeapSize = "2G"
+	args("--nogui")
+	if (project.hasProperty("voice")) {
+		downloadPlugins { modrinth("simple-voice-chat", project.paper_voicechat_version) }
+	}
+	if (project.hasProperty("map")) {
+		downloadPlugins { modrinth("squaremap", project.paper12111_squaremap_version) }
+	}
+	def runDir = rootProject.file("run/1.21.11-paper")
+	doFirst {
+		runDir.mkdirs()
+		def props = new File(runDir, "server.properties")
+		if (!props.exists()) {
+			props.text = ["online-mode=false", "white-list=false", "server-port=25573", "query.port=25573", "motd=HandyPhone Paper 1.21.11 dev", "enforce-secure-profile=false", "spawn-protection=0", "view-distance=8",
+				"enable-rcon=true", "rcon.port=25583", "rcon.password=handyphone-dev", "server-ip=127.0.0.1"].join(System.lineSeparator()) + System.lineSeparator()
+		}
+	}
+}
+
+// Teste contra um Paper 1.21.11 de verdade: ./gradlew :fabric1.21.11:runClientGameTest -Ppaper (o mesmo PhonePaperTest do fabric26.3, porta 25577).
+// Monta build/paper-test-1.21.11/server, como o :paper:preparePaperTest.
+tasks.register("testPluginJar", Jar) {
+	archiveBaseName = "handyphone-paper-test"
+	destinationDirectory = rootProject.layout.projectDirectory.dir("build/paper-test-1.21.11")
+	from(sourceSets.testPlugin.output)
+}
+
+tasks.register("preparePaperTest") {
+	group = "verification"
+	description = "Monta build/paper-test-1.21.11/server (Paper 1.21.11 + HandyPhone + plugin de teste) para o PhonePaperTest do fabric1.21.11."
+	dependsOn("jar", "testPluginJar")
+	def paperUrl = project.paper12111_server_url
+	def paperSha = project.paper12111_server_sha256
+	def baseDir = rootProject.layout.projectDirectory.dir("build/paper-test-1.21.11").asFile
+	def pluginJar = tasks.named("jar").flatMap { it.archiveFile }
+	def testJar = tasks.named("testPluginJar").flatMap { it.archiveFile }
+	def withVoice = project.hasProperty("voice")
+	def withMap = project.hasProperty("map")
+	def voiceUrl = project.paper_voicechat_url
+	def mapUrl = project.paper12111_squaremap_url
+	inputs.files(pluginJar, testJar)
+	outputs.upToDateWhen { false }
+	doLast {
+		def sha256 = { File file ->
+			def digest = java.security.MessageDigest.getInstance("SHA-256")
+			file.withInputStream { input ->
+				byte[] buffer = new byte[65536]
+				int n
+				while ((n = input.read(buffer)) > 0) { digest.update(buffer, 0, n) }
+			}
+			digest.digest().collect { String.format("%02x", it) }.join()
+		}
+		def download = { String url, File target, String sha ->
+			if (target.exists() && (sha == null || sha256(target) == sha)) { return }
+			target.parentFile.mkdirs()
+			def tmp = new File(target.parentFile, target.name + ".part")
+			new URL(url).withInputStream { input -> tmp.withOutputStream { out -> out << input } }
+			if (sha != null && sha256(tmp) != sha) { tmp.delete(); throw new GradleException("SHA-256 diferente em ${url}") }
+			java.nio.file.Files.move(tmp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+		}
+		def server = new File(baseDir, "server")
+		def plugins = new File(server, "plugins")
+		plugins.mkdirs()
+		download(paperUrl, new File(baseDir, "paper.jar"), paperSha)
+		plugins.listFiles()?.findAll { it.name.endsWith(".jar") }?.each { it.delete() }
+		java.nio.file.Files.copy(pluginJar.get().asFile.toPath(), new File(plugins, "HandyPhone.jar").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+		java.nio.file.Files.copy(testJar.get().asFile.toPath(), new File(plugins, "HandyPhoneTest.jar").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+		if (withVoice) { download(voiceUrl, new File(plugins, "voicechat.jar"), null) }
+		if (withMap) { download(mapUrl, new File(plugins, "squaremap.jar"), null) }
+		new File(server, "eula.txt").text = "eula=true" + System.lineSeparator()
+		def props = new File(server, "server.properties")
+		props.text = ["online-mode=false", "white-list=false", "server-port=25577", "query.port=25577", "motd=HandyPhone Paper 1.21.11 test", "enforce-secure-profile=false", "spawn-protection=0",
+			"view-distance=6", "simulation-distance=4", "gamemode=survival", "pause-when-empty-seconds=-1", "level-type=minecraft:flat", "generate-structures=false",
+			"spawn-monsters=false", "spawn-animals=false"].join(System.lineSeparator()) + System.lineSeparator()
+	}
+}

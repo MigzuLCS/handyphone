@@ -164,6 +164,15 @@ tasks.named("processGametestResources") {
 				'"fabric-client-gametest": ["dev.migzu.handyphone.test.PhonePerfTest", "dev.migzu.handyphone.test.PhoneServerPerfTest"]')
 		}
 	}
+	// -Ptests=PhoneProtocolTest,PhoneCallTest roda só os testes de jogo citados (sem mexer no fabric.mod.json; desde a 1.7).
+	inputs.property "tests", project.findProperty("tests") ?: ""
+	if (project.hasProperty("tests") && !project.hasProperty("perf")) {
+		def names = project.property("tests").toString().split(",").collect { '"dev.migzu.handyphone.test.' + it.trim() + '"' }.join(", ")
+		doLast {
+			def modJson = new File(destinationDir, "fabric.mod.json")
+			modJson.text = modJson.text.replaceAll(/(?s)"fabric-client-gametest": \[.*?\]/, '"fabric-client-gametest": [' + names + ']')
+		}
+	}
 }
 // Enfeite de Natal (1.5): os testes de jogo rodam sem ele (capturas e comparações de pixel iguais em dezembro); -Pseason=christmas força.
 tasks.matching { it.name == "runClientGameTest" }.configureEach {

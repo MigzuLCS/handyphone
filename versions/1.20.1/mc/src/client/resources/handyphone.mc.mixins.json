@@ -16,6 +16,8 @@
 		"ItemInHandLayerMixin",
 		"MinecraftMixin",
 		"MouseHandlerMixin",
+		"MusicEngineMixin",
+		"MusicManagerMixin",
 		"NativeImageAccessor"
 	],
 	"injectors": {

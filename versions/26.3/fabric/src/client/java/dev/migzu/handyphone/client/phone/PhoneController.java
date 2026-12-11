@@ -126,7 +126,32 @@ public final class PhoneController {
 			.map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse(""));
 		os.setCamera(PhoneCameraSource.INSTANCE);
 		os.setClipAudio(dev.migzu.handyphone.client.clip.ClipAudioOut.INSTANCE);
-		os.setSoundListener(sound -> PhoneSounds.play(sound, os.soundThemeId()));
+		os.setVoiceAudio(dev.migzu.handyphone.client.clip.ClipAudioOut.VOICE_AUDIO);
+		// Toques deste computador (1.7): OGG ou WAV da pasta, tocados aqui; nada vai ao servidor.
+		os.setToneAudio(dev.migzu.handyphone.client.clip.ClipAudioOut.TONE_AUDIO);
+		os.tones.setDecoder(dev.migzu.handyphone.client.clip.ClipAudioOut::decodeOgg);
+		// Música (1.7): discos do jogo e OGG da pasta handyphone/music, tocados só aqui.
+		java.nio.file.Path music = Minecraft.getInstance().gameDirectory.toPath().resolve("handyphone").resolve("music");
+		os.setMusicFolder(music, () -> Minecraft.getInstance().execute(() -> {
+			try {
+				java.nio.file.Files.createDirectories(music);
+				com.mojang.blaze3d.Blaze3D.openUri(music.toUri());
+			} catch (java.io.IOException | RuntimeException e) {
+				HandyPhone.LOGGER.warn("Couldn't open {}", music, e);
+			}
+		}));
+		dev.migzu.handyphone.client.clip.MusicAudioOut.LocalMusicHolder.set(os.localMusic());
+		os.setMusicOut(dev.migzu.handyphone.client.clip.MusicAudioOut.INSTANCE);
+		java.nio.file.Path tones = Minecraft.getInstance().gameDirectory.toPath().resolve("handyphone").resolve("ringtones");
+		os.setToneFolder(tones, () -> Minecraft.getInstance().execute(() -> {
+			try {
+				java.nio.file.Files.createDirectories(tones);
+				com.mojang.blaze3d.Blaze3D.openUri(tones.toUri());
+			} catch (java.io.IOException | RuntimeException e) {
+				HandyPhone.LOGGER.warn("Couldn't open {}", tones, e);
+			}
+		}));
+		os.setSoundListener(sound -> PhoneSounds.play(sound, os.soundThemeFor(sound)));
 	}
 
 	/** Arquivo único de configuração do celular (estilo e sons). */
@@ -490,6 +515,27 @@ public final class PhoneController {
 		if (!hasViewModel || pullProgress < 1f) {
 			return null;
 		}
+		float[] local = pickPlane(fracX, fracY, aspect, 0f);
+		if (local == null) {
+			return null;
+		}
+		float lx = local[0];
+		float ly = local[1];
+		float halfW = PhoneHandRenderer.ASPECT / 2f;
+		if (lx < -halfW || lx > halfW || ly < -0.5f || ly > 0.5f) {
+			return null;
+		}
+		return new float[] {(lx + halfW) / PhoneHandRenderer.ASPECT * PhoneOS.FACE_W, (0.5f - ly) * PhoneOS.FACE_H};
+	}
+
+	/**
+	 * Onde o raio do mouse cruza o plano {@code z = planeZ} do espaço local do aparelho (face em z = 0, altura 1), sem recortar pela face:
+	 * {x, y} locais. Serve à tela ({@link #pick}) e ao que fica fora dela (teclas de volume e cartão da música, {@link PhoneSide}).
+	 */
+	public float[] pickPlane(double fracX, double fracY, double aspect, float planeZ) {
+		if (!hasViewModel || pullProgress < 1f) {
+			return null;
+		}
 		// O raio usa o FOV com que a mão foi desenhada de fato (o celular já vem compensado, ver PhoneHandRenderer).
 		double tanHalf = Math.tan(Math.toRadians(handFov / 2.0));
 		float dx = (float) ((fracX * 2 - 1) * tanHalf * aspect);
@@ -500,16 +546,27 @@ public final class PhoneController {
 		if (Math.abs(dir.z) < 1e-6f) {
 			return null;
 		}
-		float t = -origin.z / dir.z;
+		float t = (planeZ - origin.z) / dir.z;
 		if (t <= 0) {
 			return null;
 		}
-		float lx = origin.x + dir.x * t;
-		float ly = origin.y + dir.y * t;
-		float halfW = PhoneHandRenderer.ASPECT / 2f;
-		if (lx < -halfW || lx > halfW || ly < -0.5f || ly > 0.5f) {
+		return new float[] {origin.x + dir.x * t, origin.y + dir.y * t};
+	}
+
+	/**
+	 * O contrário de {@link #pickPlane}: onde um ponto do espaço local do aparelho cai na janela, {fração x, fração y} (0..1, origem no
+	 * canto superior esquerdo; pode sair de 0..1). null sem a matriz do quadro ou com o ponto atrás da câmera.
+	 */
+	public float[] project(float lx, float ly, float lz, double aspect) {
+		if (!hasViewModel) {
 			return null;
 		}
-		return new float[] {(lx + halfW) / PhoneHandRenderer.ASPECT * PhoneOS.FACE_W, (0.5f - ly) * PhoneOS.FACE_H};
+		Vector4f v = viewModel.transform(new Vector4f(lx, ly, lz, 1));
+		if (v.z >= -1e-6f) {
+			return null;
+		}
+		double tanHalf = Math.tan(Math.toRadians(handFov / 2.0));
+		double nx = v.x / (-v.z * tanHalf * aspect), ny = v.y / (-v.z * tanHalf);
+		return new float[] {(float) ((nx + 1) / 2), (float) ((1 - ny) / 2)};
 	}
 }

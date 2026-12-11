@@ -17,7 +17,7 @@ import java.util.function.IntConsumer;
  * {@link PhoneSettings} e mudam por {@link PhoneOS#changeSettings}, que salva.
  */
 final class SettingsApp extends AppContent {
-	enum Page { MAIN, APPEARANCE, NAVIGATION, POINTER, SOUNDS, NOTIFICATIONS, PRIVACY, SHORTCUT }
+	enum Page { MAIN, APPEARANCE, NAVIGATION, POINTER, SOUNDS, NOTIFICATIONS, PRIVACY, SHORTCUT, RINGTONE, MESSAGE_TONE }
 
 	/** Cores de destaque que o jogador pode escolher (além de "automática" = a cor de cada app). */
 	static final int[] ACCENTS = {0xFF7A1A, 0xEF4444, 0xEC4899, 0x8B5CF6, 0x3B82F6, 0x06B6D4, 0x22C55E, 0xEAB308};
@@ -68,6 +68,12 @@ final class SettingsApp extends AppContent {
 		}
 		if (page == Page.SHORTCUT) {
 			os.shortcutKeys().cancelCapture();
+		}
+		if (page == Page.RINGTONE || page == Page.MESSAGE_TONE) {
+			// As listas de toque são páginas da seção Sons (1.7); a amostra para ao sair.
+			os.stopTone();
+			open(Page.SOUNDS);
+			return true;
 		}
 		open(Page.MAIN);
 		return true;
@@ -124,6 +130,12 @@ final class SettingsApp extends AppContent {
 			case NOTIFICATIONS -> drawNotifications(g, os, rx, cy, rw, accent);
 			case PRIVACY -> drawPrivacy(g, os, rx, cy, rw, accent);
 			case SHORTCUT -> drawShortcut(g, os, rx, cy, rw, accent);
+			case RINGTONE -> ToneList.draw(this, g, os, os.settings().ringtone(), true, Lang.t("handyphone.tone.auto"),
+				Lang.t("handyphone.settings.sound_theme.auto_subtitle", soundThemeName(os)), t -> os.changeSettings(st -> st.setRingtone(t)),
+				rx, cy, rw, accent);
+			case MESSAGE_TONE -> ToneList.draw(this, g, os, os.settings().messageTone(), false, Lang.t("handyphone.tone.auto"),
+				Lang.t("handyphone.settings.sound_theme.auto_subtitle", soundThemeName(os)), t -> os.changeSettings(st -> st.setMessageTone(t)),
+				rx, cy, rw, accent);
 		};
 		maxScroll = Math.max(0, end + scroll + 6f - top - viewH);
 		scroll = Math.max(0, Math.min(scroll, maxScroll));
@@ -139,6 +151,8 @@ final class SettingsApp extends AppContent {
 			case NOTIFICATIONS -> Lang.t("handyphone.settings.section.notifications");
 			case PRIVACY -> Lang.t("handyphone.settings.section.privacy");
 			case SHORTCUT -> Lang.t("handyphone.settings.section.shortcut");
+			case RINGTONE -> Lang.t("handyphone.tone.ringtone");
+			case MESSAGE_TONE -> Lang.t("handyphone.tone.message");
 			case MAIN -> "";
 		};
 	}
@@ -173,6 +187,9 @@ final class SettingsApp extends AppContent {
 		String themeName = os.theme.name();
 		String sounds = !s.uiSounds() && !s.keyboardSounds() || s.volume() == 0
 			? Lang.t("handyphone.settings.summary.off") : Lang.t("handyphone.settings.summary.volume", percent(s.volume()));
+		if (s.soundMode() != PhoneSettings.MODE_SOUND) {
+			sounds = Lang.t(s.soundMode() == PhoneSettings.MODE_VIBRATE ? "handyphone.sound_mode.vibrate" : "handyphone.sound_mode.silent");
+		}
 		String notif = s.notifyBanner() && s.notifySound() ? Lang.t("handyphone.settings.summary.on")
 			: !s.notifyBanner() && !s.notifySound() ? Lang.t("handyphone.settings.summary.off") : Lang.t("handyphone.settings.summary.partial");
 		Object[][] rows = {
@@ -182,8 +199,7 @@ final class SettingsApp extends AppContent {
 				Lang.t("handyphone.settings.highlight." + s.highlight().id()), Lang.t("handyphone.settings.cursor." + s.cursorStyle().id()))},
 			{Page.SOUNDS, 0xEC4899, sounds},
 			{Page.NOTIFICATIONS, 0xEF4444, notif},
-			{Page.PRIVACY, 0x10B981, s.showToOthers() ? Lang.t("handyphone.settings.summary.privacy_shown")
-				: Lang.t("handyphone.settings.summary.privacy_hidden")},
+			{Page.PRIVACY, 0x10B981, Lang.t("handyphone.settings.others_view." + VIEW_IDS[s.othersView()])},
 			{Page.SHORTCUT, 0x64748B, os.useKeyName()},
 		};
 		float ry = y + 2f;
@@ -337,7 +353,33 @@ final class SettingsApp extends AppContent {
 	/** Campos do código hex das duas cores (só aceitam 0-9 e A-F; com 6 dígitos a cor vale na hora). */
 	private final Field accentHex = new Field(6, false), highlightHex = new Field(6, false);
 
-	private static float hint(Graphics2D g, String text, float rx, float ry, float rw) {
+	/** Como {@link #hint}, mas quebra em até 3 linhas (o resto é cortado). */
+	static float hintWrap(Graphics2D g, String text, float rx, float ry, float rw) {
+		g.setColor(MUTED);
+		g.setFont(Ui.font(Font.PLAIN, 7.0f));
+		StringBuilder line = new StringBuilder();
+		java.util.List<String> lines = new java.util.ArrayList<>();
+		for (String word : text.split(" ")) {
+			String next = line.length() == 0 ? word : line + " " + word;
+			if (line.length() > 0 && Ui.textWidth(g, next) > rw - 4) {
+				lines.add(line.toString());
+				line.setLength(0);
+				line.append(word);
+			} else {
+				line.setLength(0);
+				line.append(next);
+			}
+		}
+		if (line.length() > 0) {
+			lines.add(line.toString());
+		}
+		for (int i = 0; i < Math.min(3, lines.size()); i++) {
+			Ui.text(g, fit(g, lines.get(i), rw - 4), rx + 2, ry + 7f + i * 9f);
+		}
+		return ry + 1f + Math.min(3, lines.size()) * 9f;
+	}
+
+	static float hint(Graphics2D g, String text, float rx, float ry, float rw) {
 		g.setColor(MUTED);
 		g.setFont(Ui.font(Font.PLAIN, 7.0f));
 		Ui.text(g, fit(g, text, rw - 4), rx + 2, ry + 7f);
@@ -567,9 +609,105 @@ final class SettingsApp extends AppContent {
 		}
 	}
 
+	/** O nome do tema de onde vêm os sons agora (o "automático" dos toques). */
+	private static String soundThemeName(PhoneOS os) {
+		String id = os.soundThemeId();
+		for (Theme t : os.themes) {
+			if (t.id().equals(id)) {
+				return t.name();
+			}
+		}
+		return os.theme.name();
+	}
+
+	/** Os três modos do celular (1.7) lado a lado: Som, Vibrar, Silencioso. */
+	private float modeRow(Graphics2D g, PhoneOS os, float rx, float ry, float rw, Color accent) {
+		float h = 34f, gap = 4f, cw = (rw - 2 * gap) / 3f;
+		String[] ids = {"sound", "vibrate", "silent"};
+		for (int i = 0; i < 3; i++) {
+			int mode = i;
+			float cx = rx + i * (cw + gap);
+			boolean selected = os.soundMode() == mode;
+			boolean down = hit("sound_mode:" + ids[i], cx, ry, cw, h, PhoneSound.SELECT, () -> os.setSoundMode(mode));
+			card(g, cx, ry, cw, h, down, selected ? accent : null);
+			Ui.soundModeIcon(g, mode, cx + cw / 2f, ry + 12f, 1.2f, selected ? accent : MUTED);
+			g.setColor(selected ? accent : INK);
+			g.setFont(Ui.font(Font.BOLD, 7.6f));
+			Ui.centered(g, fit(g, Lang.t("handyphone.sound_mode." + ids[i]), cw - 4), cx + cw / 2f, ry + 28.5f);
+		}
+		return ry + h + GAP;
+	}
+
+	static final String[] VIEW_IDS = {"hidden", "phone", "activity"};
+
+	/** Os três níveis de "celular visto pelos outros" (Escondido, Só o celular, O que faço), com um desenho de cada. */
+	private float viewRow(Graphics2D g, PhoneOS os, float rx, float ry, float rw, Color accent) {
+		float h = 40f, gap = 4f, cw = (rw - 2 * gap) / 3f;
+		for (int i = 0; i < 3; i++) {
+			int view = i;
+			float cx = rx + i * (cw + gap);
+			boolean selected = os.settings().othersView() == view;
+			boolean down = hit("others_view:" + VIEW_IDS[i], cx, ry, cw, h, PhoneSound.SELECT, () -> os.changeSettings(x -> x.setOthersView(view)));
+			card(g, cx, ry, cw, h, down, selected ? accent : null);
+			viewIcon(g, view, cx + cw / 2f, ry + 15f, selected ? accent : MUTED);
+			g.setColor(selected ? accent : INK);
+			g.setFont(Ui.font(Font.BOLD, 7.4f));
+			Ui.centered(g, fit(g, Lang.t("handyphone.settings.others_view." + VIEW_IDS[i]), cw - 4), cx + cw / 2f, ry + 34.5f);
+		}
+		return ry + h + GAP;
+	}
+
+	/** Celular de pé com a tela: riscado (escondido), vazio (só o celular) ou com balões e o ponto de "ao vivo" (o que faço). */
+	private static void viewIcon(Graphics2D g, int view, float cx, float cy, Color color) {
+		float w = 10f, h = 17f;
+		g.setColor(color);
+		g.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		g.draw(new java.awt.geom.RoundRectangle2D.Float(cx - w / 2f, cy - h / 2f, w, h, 3.5f, 3.5f));
+		if (view == PhoneSettings.VIEW_ACTIVITY) {
+			g.fill(new java.awt.geom.RoundRectangle2D.Float(cx - 3.2f, cy - 5f, 4.6f, 2.6f, 2f, 2f));
+			g.fill(new java.awt.geom.RoundRectangle2D.Float(cx - 1.2f, cy - 1f, 4.4f, 2.6f, 2f, 2f));
+			g.fill(new java.awt.geom.RoundRectangle2D.Float(cx - 3.2f, cy + 3f, 3.6f, 2.6f, 2f, 2f));
+		} else if (view == PhoneSettings.VIEW_HIDDEN) {
+			g.draw(new java.awt.geom.Line2D.Float(cx - 8f, cy + 8f, cx + 8f, cy - 8f));
+		}
+	}
+
+	/** Linha que abre uma lista (o toque das ligações, o som de mensagem): nome, o que está escolhido e a seta. */
+	private float pickRow(Graphics2D g, String key, String title, String value, Runnable action, float rx, float ry, float rw) {
+		boolean down = hit(key, rx, ry, rw, NAV_H, PhoneSound.LIST_ITEM, action);
+		card(g, rx, ry, rw, NAV_H, down, null);
+		g.setColor(INK);
+		g.setFont(Ui.font(Font.BOLD, 9.2f));
+		Ui.text(g, fit(g, title, rw - 24), rx + 8, ry + 12.5f);
+		g.setColor(MUTED);
+		g.setFont(Ui.font(Font.PLAIN, 7.0f));
+		Ui.text(g, fit(g, value, rw - 24), rx + 8, ry + 22.5f);
+		g.setColor(new Color(0xA9ABB5));
+		g.setStroke(new BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		float cx = rx + rw - 9, cy = ry + NAV_H / 2f;
+		GeneralPath chev = new GeneralPath();
+		chev.moveTo(cx - 2, cy - 4);
+		chev.lineTo(cx + 2, cy);
+		chev.lineTo(cx - 2, cy + 4);
+		g.draw(chev);
+		return ry + NAV_H + GAP;
+	}
+
 	private float drawSounds(Graphics2D g, PhoneOS os, float rx, float y, float rw, Color accent) {
 		PhoneSettings s = os.settings();
 		float ry = y + 2f;
+		ry = modeRow(g, os, rx, ry, rw, accent);
+		ry = hint(g, Lang.t("handyphone.sound_mode.hint." + new String[] {"sound", "vibrate", "silent"}[s.soundMode()]), rx, ry, rw) + GAP;
+		String auto = Lang.t("handyphone.tone.auto");
+		ry = pickRow(g, "page:ringtone", Lang.t("handyphone.tone.ringtone"), ToneList.label(os, s.ringtone(), auto), () -> {
+			os.rescanTones();
+			open(Page.RINGTONE);
+		}, rx, ry, rw);
+		ry = pickRow(g, "page:message_tone", Lang.t("handyphone.tone.message"), ToneList.label(os, s.messageTone(), auto), () -> {
+			os.rescanTones();
+			open(Page.MESSAGE_TONE);
+		}, rx, ry, rw);
+		ry += GAP;
 		ry = slider(g, os, "slider:volume", Lang.t("handyphone.settings.volume"), percent(s.volume()), s.volume(), 0, 100, 10,
 			v -> {
 				if (os.changeSettings(x -> x.setVolume(v)) && v > 0) {
@@ -655,11 +793,16 @@ final class SettingsApp extends AppContent {
 	private float drawPrivacy(Graphics2D g, PhoneOS os, float rx, float y, float rw, Color accent) {
 		PhoneSettings s = os.settings();
 		float ry = y + 2f;
-		toggleRow(g, rx, ry, rw, accent, "toggle:show_phone", Lang.t("handyphone.settings.show_phone.title"),
-			Lang.t("handyphone.settings.show_phone.subtitle"), s.showToOthers(), PhoneSound.SELECT,
-			() -> os.changeSettings(x -> x.setShowToOthers(!x.showToOthers())));
+		// Celular visto pelos outros (1.7): três níveis, como os modos de som.
+		ry = label(g, Lang.t("handyphone.settings.show_phone.title"), rx, ry);
+		ry = viewRow(g, os, rx, ry, rw, accent);
+		ry = hintWrap(g, Lang.t("handyphone.settings.others_view.hint." + VIEW_IDS[s.othersView()]), rx, ry, rw) + GAP * 2;
+		// Mensagens de voz (1.7): gravando, quem está perto ouve? (desligado: a voz não sai pela proximidade nem pela ligação)
+		toggleRow(g, rx, ry, rw, accent, "toggle:voice_public", Lang.t("handyphone.settings.voice_public.title"),
+			Lang.t("handyphone.settings.voice_public.subtitle"), s.voicePublic(), PhoneSound.SELECT,
+			() -> os.changeSettings(x -> x.setVoicePublic(!x.voicePublic())));
 		ry += TOGGLE_H + GAP;
-		ry = hint(g, Lang.t("handyphone.settings.show_phone.hint"), rx, ry, rw) + GAP * 2;
+		ry = hint(g, Lang.t("handyphone.settings.voice_public.hint"), rx, ry, rw) + GAP * 2;
 		// Cópia das fotos neste computador (ligada por padrão) e o botão para abrir a pasta.
 		toggleRow(g, rx, ry, rw, accent, "toggle:local_copies", Lang.t("handyphone.settings.local_copies.title"),
 			Lang.t("handyphone.settings.local_copies.subtitle"), s.localCopies(), PhoneSound.SELECT,
@@ -725,7 +868,7 @@ final class SettingsApp extends AppContent {
 		return Lang.t("handyphone.settings.percent", Integer.toString(v));
 	}
 
-	private static float label(Graphics2D g, String text, float rx, float y) {
+	static float label(Graphics2D g, String text, float rx, float y) {
 		g.setColor(MUTED);
 		g.setFont(Ui.font(Font.BOLD, 7.4f));
 		Ui.text(g, text, rx + 2, y + 9f);
@@ -733,7 +876,7 @@ final class SettingsApp extends AppContent {
 	}
 
 	/** Fundo branco de linha; {@code outline} != null = selecionada (borda na cor de destaque). */
-	private static void card(Graphics2D g, float x, float y, float w, float h, boolean down, Color outline) {
+	static void card(Graphics2D g, float x, float y, float w, float h, boolean down, Color outline) {
 		RoundRectangle2D row = new RoundRectangle2D.Float(x, y, w, h, 8, 8);
 		g.setColor(down ? PRESSED : Color.WHITE);
 		g.fill(row);
@@ -742,7 +885,7 @@ final class SettingsApp extends AppContent {
 		g.draw(row);
 	}
 
-	private static void radio(Graphics2D g, float cx, float cy, boolean selected, Color accent) {
+	static void radio(Graphics2D g, float cx, float cy, boolean selected, Color accent) {
 		g.setStroke(new BasicStroke(1.2f));
 		g.setColor(selected ? accent : new Color(0xA9ABB5));
 		g.draw(new Ellipse2D.Float(cx - 5.5f, cy - 5.5f, 11, 11));
@@ -839,7 +982,7 @@ final class SettingsApp extends AppContent {
 				g.draw(new RoundRectangle2D.Float(cx - 5f, cy - 4f, 10f, 8f, 3f, 3f));
 				g.fill(new java.awt.geom.Rectangle2D.Float(cx - 2.5f, cy + 0.6f, 5f, 1.3f));
 			}
-			case MAIN -> { }
+			case MAIN, RINGTONE, MESSAGE_TONE -> { }
 		}
 	}
 

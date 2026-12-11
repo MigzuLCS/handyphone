@@ -23,6 +23,9 @@ final class ContactsApp extends AppContent {
 	private final Field number = new Field(9, true);
 	private float scroll;
 	private float maxScroll;
+	/** A lista de toques do contato em edição está aberta (1.7), e a rolagem dela. */
+	private boolean pickingTone;
+	private float toneScroll, toneMaxScroll;
 
 	@Override
 	void opened(PhoneOS os) {
@@ -31,6 +34,7 @@ final class ContactsApp extends AppContent {
 
 	private void showList() {
 		editing = false;
+		pickingTone = false;
 		showingBlocked = false;
 		focus = null;
 	}
@@ -46,6 +50,11 @@ final class ContactsApp extends AppContent {
 
 	@Override
 	boolean back(PhoneOS os) {
+		if (pickingTone) {
+			os.stopTone();
+			pickingTone = false;
+			return true;
+		}
 		if (editing || showingBlocked) {
 			showList();
 			return true;
@@ -55,7 +64,13 @@ final class ContactsApp extends AppContent {
 
 	@Override
 	void scroll(PhoneOS os, float amount) {
-		if (showingBlocked) {
+		if (pickingTone) {
+			float next = Math.max(0, Math.min(toneScroll - amount * SCROLL_STEP, toneMaxScroll));
+			if (Math.abs(next - toneScroll) > 0.01f) {
+				toneScroll = next;
+				os.playScrollTick();
+			}
+		} else if (showingBlocked) {
 			blockedScroll = Math.max(0, blockedScroll - amount * SCROLL_STEP);
 			os.playScrollTick();
 		} else if (!editing) {
@@ -96,7 +111,9 @@ final class ContactsApp extends AppContent {
 
 	@Override
 	void draw(Graphics2D g, PhoneOS os, float x, float y, float w, float h, Color accent) {
-		if (editing) {
+		if (editing && pickingTone && editingNumber != null) {
+			drawTonePicker(g, os, x, y, w, h, accent);
+		} else if (editing) {
 			drawForm(g, os, x, y, w, accent);
 		} else if (showingBlocked) {
 			drawBlocked(g, os, x, y, w, h, accent);
@@ -133,9 +150,10 @@ final class ContactsApp extends AppContent {
 		Ui.text(g, Lang.t("handyphone.contacts.my_number"), tx, y + 21);
 		g.setColor(Color.WHITE);
 		g.setFont(Ui.font(Font.BOLD, 15f));
-		Ui.text(g, os.data.number.isEmpty() ? Lang.t("handyphone.contacts.no_signal") : PhoneData.formatNumber(os.data.number), tx, y + 38);
+		Ui.text(g, os.data.number.isEmpty() ? Lang.t("handyphone.contacts.no_signal") : os.shownNumber(), tx, y + 38);
 		if (!os.data.number.isEmpty()) {
 			copyButton(g, os, rx + rw - 30, y + 13, 24);
+			eyeButton(g, os, rx + rw - 58, y + 13, 24);
 		}
 
 		button(g, "add", Lang.t("handyphone.contacts.add"), rx, y + 50, rw, 20, Ui.shade(accent, 0.85f), () -> edit(os, null, ""));
@@ -189,7 +207,9 @@ final class ContactsApp extends AppContent {
 		String formatted = PhoneData.formatNumber(os.data.number);
 		boolean down = hit("copy_number", x, y, size, size, PhoneSound.BUTTON, () -> {
 			os.copyText(formatted);
-			os.notify(Lang.t("handyphone.app.contacts"), Lang.t("handyphone.contacts.number_copied", formatted), -1);
+			// Escondido, o aviso também não mostra o número (quem faz live copia sem expor).
+			os.notify(Lang.t("handyphone.app.contacts"), os.settings().showNumber() ? Lang.t("handyphone.contacts.number_copied", formatted)
+				: Lang.t("handyphone.contacts.number_copied_hidden"), -1);
 		});
 		g.setColor(new Color(255, 255, 255, down ? 90 : 45));
 		g.fill(new RoundRectangle2D.Float(x, y, size, size, 8, 8));
@@ -207,6 +227,30 @@ final class ContactsApp extends AppContent {
 			}
 		});
 		g.draw(new RoundRectangle2D.Float(cx - s / 2f + 1.1f, cy - s / 2f + 1.1f, s, s, 3, 3));
+		g.setStroke(oldStroke);
+	}
+
+	/** Olho de mostrar/esconder o próprio número (1.7); riscado = escondido. */
+	private void eyeButton(Graphics2D g, PhoneOS os, float x, float y, float size) {
+		boolean shown = os.settings().showNumber();
+		boolean down = hit("show_number", x, y, size, size, PhoneSound.BUTTON, () -> os.changeSettings(s -> s.setShowNumber(!shown)));
+		g.setColor(new Color(255, 255, 255, down ? 90 : 45));
+		g.fill(new RoundRectangle2D.Float(x, y, size, size, 8, 8));
+		java.awt.Stroke oldStroke = g.getStroke();
+		g.setStroke(new java.awt.BasicStroke(1.3f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+		g.setColor(Color.WHITE);
+		float cx = x + size / 2f, cy = y + size / 2f, ew = size * 0.3f, eh = size * 0.19f;
+		java.awt.geom.Path2D.Float eye = new java.awt.geom.Path2D.Float();
+		eye.moveTo(cx - ew, cy);
+		eye.quadTo(cx, cy - eh * 2f, cx + ew, cy);
+		eye.quadTo(cx, cy + eh * 2f, cx - ew, cy);
+		eye.closePath();
+		g.draw(eye);
+		float pr = size * 0.085f;
+		g.fill(new java.awt.geom.Ellipse2D.Float(cx - pr, cy - pr, 2 * pr, 2 * pr));
+		if (!shown) {
+			g.draw(new java.awt.geom.Line2D.Float(cx - ew * 0.95f, cy + ew * 0.8f, cx + ew * 0.95f, cy - ew * 0.8f));
+		}
 		g.setStroke(oldStroke);
 	}
 
@@ -282,15 +326,40 @@ final class ContactsApp extends AppContent {
 			field(g, os, "number", number, Lang.t("handyphone.contacts.number_hint"), rx, y + 76, rw, 20, accent);
 		}
 
-		button(g, "save", Lang.t("handyphone.save"), rx, y + 108, rw, 22, accent, () -> save(os));
+		float by = y + 108;
 		if (editingNumber != null) {
-			button(g, "remove", Lang.t("handyphone.contacts.remove"), rx, y + 136, rw, 22, new Color(0xC8463C), () -> {
+			// Toque deste contato (1.7): guardado só neste computador.
+			String tone = os.contactTone(editingNumber);
+			boolean down = hit("contact_tone", rx, by, rw, 22, PhoneSound.LIST_ITEM, () -> {
+				os.rescanTones();
+				pickingTone = true;
+				toneScroll = 0;
+				focus = null;
+			});
+			RoundRectangle2D row = new RoundRectangle2D.Float(rx, by, rw, 22, 8, 8);
+			g.setColor(down ? PRESSED : Color.WHITE);
+			g.fill(row);
+			g.setColor(LINE);
+			g.setStroke(new BasicStroke(0.7f));
+			g.draw(row);
+			g.setColor(INK);
+			g.setFont(Ui.font(Font.BOLD, 8.4f));
+			Ui.text(g, Lang.t("handyphone.tone.contact"), rx + 8, by + 14.2f);
+			g.setColor(MUTED);
+			g.setFont(Ui.font(Font.PLAIN, 7.6f));
+			String value = fit(g, ToneList.label(os, tone, Lang.t("handyphone.tone.contact_default")), rw * 0.55f);
+			Ui.text(g, value, rx + rw - 10 - Ui.textWidth(g, value), by + 14.2f);
+			by += 28;
+		}
+		button(g, "save", Lang.t("handyphone.save"), rx, by, rw, 22, accent, () -> save(os));
+		if (editingNumber != null) {
+			button(g, "remove", Lang.t("handyphone.contacts.remove"), rx, by + 28, rw, 22, new Color(0xC8463C), () -> {
 				os.backend.setContact(editingNumber, "");
 				os.playSound(PhoneSound.CONTACT_REMOVED);
 				showList();
 			});
 			boolean blocked = os.data.isBlocked(editingNumber);
-			button(g, "block", Lang.t(blocked ? "handyphone.block.menu_unblock" : "handyphone.block.menu_block"), rx, y + 164, rw, 22, blocked ? new Color(0x4A9B5C) : new Color(0x7A2E27), () -> {
+			button(g, "block", Lang.t(blocked ? "handyphone.block.menu_unblock" : "handyphone.block.menu_block"), rx, by + 56, rw, 22, blocked ? new Color(0x4A9B5C) : new Color(0x7A2E27), () -> {
 				String target = editingNumber;
 				if (blocked) {
 					os.backend.block(target, false);
@@ -303,5 +372,24 @@ final class ContactsApp extends AppContent {
 			});
 		}
 		g.setStroke(new BasicStroke(1f));
+	}
+
+	/** A lista de toques do contato em edição (1.7): a mesma dos Ajustes, com "Padrão" = o toque das ligações. */
+	private void drawTonePicker(Graphics2D g, PhoneOS os, float x, float y, float w, float h, Color accent) {
+		float rx = x + MARGIN, rw = w - 2 * MARGIN;
+		g.setColor(INK);
+		g.setFont(Ui.font(Font.BOLD, 10.5f));
+		Ui.text(g, fit(g, Lang.t("handyphone.tone.contact_title", os.data.displayName(editingNumber)), rw - 4), rx + 2, y + 18);
+		float top = y + 26;
+		java.awt.Shape oldClip = g.getClip();
+		g.clip(new java.awt.geom.Rectangle2D.Float(x, top, w, h - 26));
+		String number = editingNumber;
+		String def = Lang.t("handyphone.tone.contact_default");
+		float end = ToneList.draw(this, g, os, os.contactTone(number), true, def,
+			Lang.t("handyphone.tone.contact_default_subtitle", ToneList.label(os, os.settings().ringtone(), Lang.t("handyphone.tone.auto"))),
+			t -> os.setContactTone(number, t), rx, top + 2 - toneScroll, rw, accent);
+		g.setClip(oldClip);
+		toneMaxScroll = Math.max(0, end + toneScroll + 6 - (y + h));
+		toneScroll = Math.min(toneScroll, toneMaxScroll);
 	}
 }

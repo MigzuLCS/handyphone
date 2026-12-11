@@ -49,6 +49,14 @@ final class MessagesApp extends AppContent {
 	private static final float LOC_H = 40f;
 	/** Altura de uma mensagem de sistema ("Fulano saiu do grupo"). */
 	private static final float SYS_H = 14f;
+	/** Altura do balão de voz (1.7). */
+	private static final float VOICE_H = 30f;
+	/** Gravação de voz: 0 = nenhuma, 1 = segurando o botão, 2 = travada (toque rápido; trava também no modo "na mão"). */
+	private int micMode;
+	private double micDownAt;
+	private float micDownX;
+	/** O celular do último desenho (o toque de "segurar" chega antes do próximo). */
+	private PhoneOS lastOs;
 	/** O menu do cabeçalho da conversa (bloquear número, sair do grupo) está aberto. */
 	private boolean chatMenu;
 
@@ -79,6 +87,16 @@ final class MessagesApp extends AppContent {
 		locationMenu = false;
 		chatMenu = false;
 		show(View.CHAT);
+	}
+
+	/** O texto digitado na conversa aberta (para o "digitando"). */
+	String inputText() {
+		return input.text.toString();
+	}
+
+	/** A conversa aberta na tela, ou −1. */
+	long openChat() {
+		return view == View.CHAT ? chatId : -1;
 	}
 
 	/** Verdadeiro se o jogador está com essa conversa aberta na tela. */
@@ -129,11 +147,39 @@ final class MessagesApp extends AppContent {
 		if (view == View.PHOTO) {
 			viewer.drag(x, y);
 		}
+		// Segurando para gravar: arrastar para a esquerda cancela.
+		if (micMode == 1 && x < micDownX - 45) {
+			os.voiceCancel();
+			os.playSound(PhoneSound.KEY_DELETE);
+			micMode = 0;
+		}
+	}
+
+	@Override
+	void pressStarted(String key, float x, float y) {
+		PhoneOS os = lastOs;
+		if ("mic".equals(key) && os != null && micMode == 0 && view == View.CHAT && os.voiceStart(chatId)) {
+			micMode = 1;
+			micDownAt = os.time;
+			micDownX = x;
+		}
 	}
 
 	@Override
 	void pointerReleased() {
 		viewer.release();
+		PhoneOS os = lastOs;
+		if (micMode == 1 && os != null) {
+			if (!os.voiceRecording()) {
+				micMode = 0;
+			} else if (os.time - micDownAt < 0.4) {
+				// Toque rápido: a gravação fica travada (lixeira e enviar aparecem).
+				micMode = 2;
+			} else {
+				os.voiceSend();
+				micMode = 0;
+			}
+		}
 	}
 
 	@Override
@@ -406,6 +452,7 @@ final class MessagesApp extends AppContent {
 
 	@Override
 	void draw(Graphics2D g, PhoneOS os, float x, float y, float w, float h, Color accent) {
+		lastOs = os;
 		if (view == View.CHAT && os.data.conversation(chatId) == null) {
 			show(View.LIST);
 		}
@@ -460,7 +507,7 @@ final class MessagesApp extends AppContent {
 				Ui.centered(g, Lang.t("handyphone.no_signal.line2"), x + w / 2f, top + 38);
 			} else {
 				Ui.centered(g, Lang.t("handyphone.messages.empty"), x + w / 2f, top + 26);
-				Ui.centered(g, Lang.t("handyphone.messages.your_number", PhoneData.formatNumber(os.data.number)), x + w / 2f, top + 38);
+				Ui.centered(g, Lang.t("handyphone.messages.your_number", os.shownNumber()), x + w / 2f, top + 38);
 			}
 		}
 		for (int i = 0; i < list.size(); i++) {
@@ -489,9 +536,10 @@ final class MessagesApp extends AppContent {
 			g.setColor(INK);
 			g.setFont(Ui.font(Font.BOLD, 9.2f));
 			Ui.text(g, fit(g, title, rw - 42 - whenW), rx + 31, ry + 13f);
-			g.setFont(Ui.font(c.unread > 0 ? Font.BOLD : Font.PLAIN, 7.6f));
-			g.setColor(c.unread > 0 ? INK : MUTED);
-			Ui.text(g, fit(g, os.data.lastPreview(c), rw - 54), rx + 31, ry + 24.5f);
+			String typingNow = os.data.typingText(c, c.group);
+			g.setFont(Ui.font(typingNow != null ? Font.ITALIC : c.unread > 0 ? Font.BOLD : Font.PLAIN, 7.6f));
+			g.setColor(typingNow != null ? accent : c.unread > 0 ? INK : MUTED);
+			Ui.text(g, fit(g, typingNow != null ? typingNow : os.data.lastPreview(c), rw - 54), rx + 31, ry + 24.5f);
 
 			if (c.unread > 0) {
 				String count = c.unread > 99 ? "99+" : Integer.toString(c.unread);
@@ -647,6 +695,11 @@ final class MessagesApp extends AppContent {
 				total += LOC_H + gapBelow(c, mi) + (named ? 8 : 0);
 				continue;
 			}
+			if (os.data.voice(m.photo()) != null) {
+				wrapped.add(List.of());
+				total += VOICE_H + gapBelow(c, mi) + (named ? 8 : 0);
+				continue;
+			}
 			if (m.photo() != 0) {
 				wrapped.add(List.of());
 				total += photoHeight(os, m.photo(), photoW) + 5 + gapBelow(c, mi) + (named ? 8 : 0);
@@ -657,10 +710,42 @@ final class MessagesApp extends AppContent {
 			wrapped.add(lines);
 			total += lines.size() * lineH + 2 * pad - 2 + gapBelow(c, mi) + (named ? 8 : 0);
 		}
+		// "Digitando" (1.7): um balão no fim da conversa, como uma mensagem chegando, com três pontinhos (gravando: o microfone também).
+		Map.Entry<String, PhoneData.Typing> typer = os.data.typingFirst(c);
+		float typingH = typer != null ? 22 : 0;
+		total += typingH;
 		chatMaxScroll = Math.max(0, total - viewH);
 		chatScroll = Math.max(0, Math.min(chatScroll, chatMaxScroll));
 
 		float cursor = bottom - 4 + chatScroll;
+		if (typer != null) {
+			float th = 16, tw = typer.getValue().state() == 2 ? 44 : 34;
+			float tx = x + MARGIN + (c.group ? gutter : 0), ty = cursor - th - 2;
+			if (ty < bottom) {
+				g.setColor(Color.WHITE);
+				g.fill(new RoundRectangle2D.Float(tx, ty, tw, th, 10, 10));
+				g.setStroke(new BasicStroke(0.6f));
+				g.setColor(LINE);
+				g.draw(new RoundRectangle2D.Float(tx, ty, tw, th, 10, 10));
+				float dx = tx + 9;
+				if (typer.getValue().state() == 2) {
+					micIcon(g, tx + 9, ty + th / 2f, 0.75f, accent);
+					dx += 10;
+				}
+				for (int d = 0; d < 3; d++) {
+					// Cada pontinho sobe e clareia em sequência.
+					double phase = (os.time * 2.4 - d * 0.18) % 1.0;
+					float lift = phase < 0.4 ? (float) Math.sin(phase / 0.4 * Math.PI) : 0;
+					g.setColor(new Color(Math.round(0xB8 + (0x6B - 0xB8) * lift), Math.round(0xBC + (0x6B - 0xBC) * lift), Math.round(0xC6 + (0x76 - 0xC6) * lift)));
+					g.fill(new Ellipse2D.Float(dx + d * 6.4f - 2, ty + th / 2f - 2 - lift * 2f, 4, 4));
+				}
+				if (c.group) {
+					avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, typer.getKey(), typer.getKey(), os.data.displayName(typer.getKey()),
+						x + MARGIN + avR, ty + th - avR, avR);
+				}
+			}
+			cursor = ty - 2;
+		}
 		for (int i = c.messages.size() - 1; i >= 0 && cursor > top; i--) {
 			Message m = c.messages.get(i);
 			if (m.system()) {
@@ -675,10 +760,14 @@ final class MessagesApp extends AppContent {
 			}
 			List<String> lines = wrapped.get(i);
 			boolean mine = m.sender().equals(os.data.number), other = c.group && !mine, named = other && firstOfRun(c, i);
-			boolean photo = m.photo() != 0, loc = m.loc() != null;
+			PhoneData.VoiceNote voice = os.data.voice(m.photo());
+			boolean photo = m.photo() != 0 && voice == null, loc = m.loc() != null;
 			float bh, bw, widest = 0, ph = photo ? photoHeight(os, m.photo(), photoW) : 0;
 			g.setFont(textFont);
-			if (loc) {
+			if (voice != null) {
+				bh = VOICE_H;
+				bw = Math.min(maxBubble - (other ? gutter : 0), 136f);
+			} else if (loc) {
 				bh = LOC_H;
 				bw = Math.min(maxBubble - (other ? gutter : 0), 118f);
 			} else if (photo) {
@@ -704,6 +793,9 @@ final class MessagesApp extends AppContent {
 				}
 				if (loc) {
 					drawLocationBubble(g, os, m, mine, bx, by, bw, bh, Math.max(by, top), Math.min(by + bh, bottom), accent);
+				}
+				if (voice != null) {
+					drawVoiceBubble(g, os, c, m, voice, mine, bx, by, bw, bh, Math.max(by, top), Math.min(by + bh, bottom), accent);
 				}
 				if (photo) {
 					drawPhotoBubble(g, os, m, bx + 2.5f, by + 2.5f, photoW, ph, Math.max(by, top), Math.min(by + bh, bottom));
@@ -769,6 +861,7 @@ final class MessagesApp extends AppContent {
 			}
 			titleX += 2 * ar + 5;
 		}
+		// "Digitando…" embaixo do nome (no grupo, com o nome de quem digita).
 		g.setColor(INK);
 		g.setFont(Ui.font(Font.BOLD, 9.2f));
 		Ui.text(g, fit(g, title, right - titleX - (unknown || blockedPeer ? 50 : c.group ? 58 : 0)), titleX, y + 13.4f);
@@ -800,17 +893,43 @@ final class MessagesApp extends AppContent {
 		float iy = y + h - inputH;
 		g.setColor(new Color(0xE6E8EE));
 		g.fill(new Rectangle2D.Float(x, iy, w, inputH));
-		drawAttach(g, os, x + MARGIN - 4, iy + inputH / 2f, accent);
-		// O botão de localização só existe se o servidor deixa mandar localização.
-		float shift = os.data.map.messagesEnabled ? 20 : 0;
-		if (os.data.map.messagesEnabled) {
-			drawLocationButton(g, os, x + MARGIN + 16, iy + inputH / 2f, accent);
+		if (micMode != 0 && !os.voiceRecording()) {
+			micMode = 0;
 		}
-		field(g, os, "input", input, Lang.t("handyphone.messages.input_hint"), x + MARGIN + 14 + shift, iy + 3, w - 2 * MARGIN - 36 - shift, inputH - 6, accent);
-		float sx = x + w - MARGIN - 9, sy = iy + inputH / 2f;
-		boolean down = hit("send", sx - 11, iy + 2, 22, inputH - 4, PhoneSound.BUTTON, () -> send(os));
-		g.setColor(down ? Ui.shade(accent, 0.8f) : accent);
-		g.fill(new Ellipse2D.Float(sx - 9, sy - 9, 18, 18));
+		if (micMode != 0) {
+			drawRecording(g, os, x, iy, w, inputH, accent);
+		} else {
+			drawAttach(g, os, x + MARGIN - 4, iy + inputH / 2f, accent);
+			// O botão de localização só existe se o servidor deixa mandar localização.
+			float shift = os.data.map.messagesEnabled ? 20 : 0;
+			if (os.data.map.messagesEnabled) {
+				drawLocationButton(g, os, x + MARGIN + 16, iy + inputH / 2f, accent);
+			}
+			field(g, os, "input", input, Lang.t("handyphone.messages.input_hint"), x + MARGIN + 14 + shift, iy + 3, w - 2 * MARGIN - 36 - shift, inputH - 6, accent);
+			float sx = x + w - MARGIN - 9, sy = iy + inputH / 2f;
+			if (input.value().isEmpty() && os.data.voiceEnabled) {
+				// Campo vazio: o botão vira o microfone (segurar grava, soltar manda; um toque rápido trava a gravação).
+				boolean down = hit("mic", sx - 11, iy + 2, 22, inputH - 4, null, () -> { });
+				boolean off = os.voiceBlocked() != null;
+				g.setColor(off ? new Color(0xB8BCC6) : down ? Ui.shade(accent, 0.8f) : accent);
+				g.fill(new Ellipse2D.Float(sx - 9, sy - 9, 18, 18));
+				micIcon(g, sx, sy, 1f, Color.WHITE);
+			} else {
+				boolean down = hit("send", sx - 11, iy + 2, 22, inputH - 4, PhoneSound.BUTTON, () -> send(os));
+				g.setColor(down ? Ui.shade(accent, 0.8f) : accent);
+				g.fill(new Ellipse2D.Float(sx - 9, sy - 9, 18, 18));
+				sendIcon(g, sx, sy);
+			}
+		}
+		if (locationMenu) {
+			drawLocationMenu(g, os, x, y + headH, w, h - headH - inputH, accent);
+		}
+		if (chatMenu) {
+			drawChatMenu(g, os, c, x, y, w, h, headH);
+		}
+	}
+
+	private static void sendIcon(Graphics2D g, float sx, float sy) {
 		Path2D plane = new Path2D.Float();
 		plane.moveTo(sx - 3.6f, sy - 4.4f);
 		plane.lineTo(sx + 4.8f, sy);
@@ -819,12 +938,195 @@ final class MessagesApp extends AppContent {
 		plane.closePath();
 		g.setColor(Color.WHITE);
 		g.fill(plane);
-		if (locationMenu) {
-			drawLocationMenu(g, os, x, y + headH, w, h - headH - inputH, accent);
+	}
+
+	/** O microfone: cápsula, arco e pé, centrado em (cx, cy). */
+	static void micIcon(Graphics2D g, float cx, float cy, float s, Color color) {
+		g.setColor(color);
+		g.fill(new RoundRectangle2D.Float(cx - 2.2f * s, cy - 5.4f * s, 4.4f * s, 7.4f * s, 4.4f * s, 4.4f * s));
+		g.setStroke(new BasicStroke(1.1f * s, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		g.draw(new java.awt.geom.Arc2D.Float(cx - 3.8f * s, cy - 3.6f * s, 7.6f * s, 7.2f * s, 180, 180, java.awt.geom.Arc2D.OPEN));
+		g.draw(new java.awt.geom.Line2D.Float(cx, cy + 3.6f * s, cx, cy + 5.2f * s));
+		g.draw(new java.awt.geom.Line2D.Float(cx - 2f * s, cy + 5.2f * s, cx + 2f * s, cy + 5.2f * s));
+	}
+
+	/** 75000 ms vira "1:15". */
+	static String voiceTime(long ms) {
+		long sec = Math.max(0, ms) / 1000;
+		return sec / 60 + ":" + (sec % 60 < 10 ? "0" : "") + sec % 60;
+	}
+
+	/** A barra de baixo enquanto grava: segurando (deslize para cancelar) ou travada (lixeira, onda ao vivo e enviar). */
+	private void drawRecording(Graphics2D g, PhoneOS os, float x, float iy, float w, float inputH, Color accent) {
+		float cy = iy + inputH / 2f, sx = x + w - MARGIN - 9;
+		double secs = os.voiceRecordSeconds();
+		boolean silent = secs > 1.2 && !VoiceMic.anyAudio();
+		float left = x + MARGIN;
+		if (micMode == 2) {
+			boolean down = hit("voice:cancel", left - 4, iy + 2, 22, inputH - 4, PhoneSound.KEY_DELETE, () -> {
+				os.voiceCancel();
+				micMode = 0;
+			});
+			trashIcon(g, left + 5, cy, down ? INK : MUTED);
+			left += 20;
 		}
-		if (chatMenu) {
-			drawChatMenu(g, os, c, x, y, w, h, headH);
+		// Ponto vermelho piscando e o tempo.
+		boolean on = (long) (secs * 2) % 2 == 0;
+		g.setColor(new Color(0xE5484D, false));
+		if (on) {
+			g.fill(new Ellipse2D.Float(left, cy - 2.8f, 5.6f, 5.6f));
 		}
+		g.setColor(INK);
+		g.setFont(Ui.font(Font.PLAIN, 8f));
+		String t = voiceTime((long) (secs * 1000));
+		Ui.text(g, t, left + 9, cy + 2.9f);
+		float from = left + 11 + Ui.textWidth(g, t) + 6, to = sx - 15;
+		if (silent) {
+			g.setColor(new Color(0xC8463C));
+			g.setFont(Ui.font(Font.PLAIN, 6.6f));
+			Ui.text(g, fit(g, Lang.t(os.voiceSilentKey()), to - from), from, cy + 2.4f);
+		} else if (micMode == 2) {
+			int n = Math.max(4, (int) ((to - from) / 3f));
+			float[] levels = VoiceMic.recentLevels(n);
+			g.setColor(accent);
+			for (int i = 0; i < n; i++) {
+				float bh = 1.6f + levels[i] * 13f;
+				g.fill(new RoundRectangle2D.Float(from + i * 3f, cy - bh / 2f, 1.8f, bh, 1.8f, 1.8f));
+			}
+		} else {
+			float drag = Math.max(0, Math.min(40, micDownX - pointerX));
+			g.setColor(MUTED);
+			g.setFont(Ui.font(Font.PLAIN, 7.4f));
+			String hint = Lang.t("handyphone.voice.slide_cancel");
+			float hw = Ui.textWidth(g, hint);
+			Ui.text(g, fit(g, hint, to - from), Math.max(from, (from + to - hw) / 2f - drag), cy + 2.6f);
+		}
+		if (micMode == 2) {
+			boolean down = hit("voice:send", sx - 11, iy + 2, 22, inputH - 4, null, () -> {
+				os.voiceSend();
+				micMode = 0;
+			});
+			g.setColor(down ? Ui.shade(accent, 0.8f) : accent);
+			g.fill(new Ellipse2D.Float(sx - 9, cy - 9, 18, 18));
+			sendIcon(g, sx, cy);
+		} else {
+			// Segurando: o microfone cresce embaixo do dedo.
+			hit("mic", sx - 11, iy + 2, 22, inputH - 4, null, () -> { });
+			g.setColor(accent);
+			g.fill(new Ellipse2D.Float(sx - 11.5f, cy - 11.5f, 23, 23));
+			micIcon(g, sx, cy, 1.15f, Color.WHITE);
+		}
+	}
+
+	private static void trashIcon(Graphics2D g, float cx, float cy, Color color) {
+		g.setColor(color);
+		g.setStroke(new BasicStroke(1.1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		g.draw(new java.awt.geom.Line2D.Float(cx - 4.4f, cy - 3.6f, cx + 4.4f, cy - 3.6f));
+		g.draw(new java.awt.geom.Line2D.Float(cx - 1.4f, cy - 5f, cx + 1.4f, cy - 5f));
+		Path2D can = new Path2D.Float();
+		can.moveTo(cx - 3.4f, cy - 3.6f);
+		can.lineTo(cx - 2.8f, cy + 5f);
+		can.lineTo(cx + 2.8f, cy + 5f);
+		can.lineTo(cx + 3.4f, cy - 3.6f);
+		g.draw(can);
+		g.draw(new java.awt.geom.Line2D.Float(cx - 0.9f, cy - 1.6f, cx - 0.7f, cy + 3f));
+		g.draw(new java.awt.geom.Line2D.Float(cx + 0.9f, cy - 1.6f, cx + 0.7f, cy + 3f));
+	}
+
+	/**
+	 * Balão de voz: tocar/pausar, onda com o que já tocou, tempo, e à direita a velocidade (na que está aberta) ou o microfone (cor de
+	 * destaque = ainda não ouvida). Expirada: só o aviso.
+	 */
+	private void drawVoiceBubble(Graphics2D g, PhoneOS os, Conversation c, Message m, PhoneData.VoiceNote note, boolean mine, float x, float y, float w,
+		float h, float hitTop, float hitBottom, Color accent) {
+		Color strong = mine ? Color.WHITE : accent;
+		Color faint = mine ? new Color(255, 255, 255, 115) : new Color(0xC4C8D2);
+		Color text = mine ? new Color(255, 255, 255, 215) : MUTED;
+		float cx = x + 14, cy = y + h / 2f;
+		if (note.expired()) {
+			micIcon(g, cx, cy, 0.9f, faint);
+			g.setColor(text);
+			g.setFont(Ui.font(Font.ITALIC, 7.2f));
+			Ui.text(g, fit(g, Lang.t("handyphone.voice.expired"), w - 30), x + 26, cy + 2.6f);
+			return;
+		}
+		PhoneOS.VoicePlay p = os.voicePlaying();
+		boolean active = p != null && p.id == m.photo();
+		boolean playing = active && p.state == PhoneOS.VoicePlay.State.PLAYING;
+		boolean loading = active && p.state == PhoneOS.VoicePlay.State.LOADING;
+		boolean failed = active && p.state == PhoneOS.VoicePlay.State.ERROR;
+		long dur = active && p.pcm != null ? p.durationMs() : note.durationMs();
+		long pos = active ? p.positionMs : 0;
+		float progress = dur > 0 && active ? Math.min(1f, (float) pos / dur) : 0;
+
+		boolean visible = hitBottom - hitTop > 2;
+		float rightW = 24;
+		if (visible) {
+			hit("voice:" + m.seq(), x, hitTop, w - rightW, hitBottom - hitTop, null, () -> os.voiceToggle(m.photo(), c.id, m.seq(), mine));
+		}
+		// Botão de tocar.
+		g.setColor(strong);
+		g.fill(new Ellipse2D.Float(cx - 9, cy - 9, 18, 18));
+		Color glyph = mine ? accent : Color.WHITE;
+		g.setColor(glyph);
+		if (loading) {
+			g.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+			g.draw(new java.awt.geom.Arc2D.Float(cx - 4.5f, cy - 4.5f, 9, 9, (float) (-os.time * 360 % 360), 260, java.awt.geom.Arc2D.OPEN));
+		} else if (playing) {
+			g.fill(new RoundRectangle2D.Float(cx - 3.6f, cy - 4.2f, 2.6f, 8.4f, 1.2f, 1.2f));
+			g.fill(new RoundRectangle2D.Float(cx + 1f, cy - 4.2f, 2.6f, 8.4f, 1.2f, 1.2f));
+		} else {
+			Path2D tri = new Path2D.Float();
+			tri.moveTo(cx - 2.6f, cy - 4.6f);
+			tri.lineTo(cx + 4.6f, cy);
+			tri.lineTo(cx - 2.6f, cy + 4.6f);
+			tri.closePath();
+			g.fill(tri);
+		}
+		// Onda: barras da gravação, as que já tocaram na cor forte.
+		float wx = x + 27, ww = w - 27 - rightW - 2, mid = y + 12.5f;
+		int n = Math.max(8, (int) (ww / 2.9f));
+		byte[] wave = note.wave();
+		for (int i = 0; i < n; i++) {
+			int v = 20;
+			if (wave != null && wave.length > 0) {
+				int a = i * wave.length / n, b = Math.max(a + 1, (i + 1) * wave.length / n);
+				v = 0;
+				for (int k = a; k < b && k < wave.length; k++) {
+					v = Math.max(v, wave[k] & 0xFF);
+				}
+			}
+			float bh = 1.8f + v / 255f * 12f;
+			g.setColor((i + 0.5f) / n <= progress ? strong : faint);
+			g.fill(new RoundRectangle2D.Float(wx + i * 2.9f, mid - bh / 2f, 1.8f, bh, 1.8f, 1.8f));
+		}
+		if (active && !loading) {
+			g.setColor(strong);
+			g.fill(new Ellipse2D.Float(wx + progress * (n * 2.9f) - 2.6f, mid - 2.6f, 5.2f, 5.2f));
+		}
+		g.setColor(failed ? new Color(0xC8463C) : text);
+		g.setFont(Ui.font(Font.PLAIN, 5.8f));
+		Ui.text(g, failed ? Lang.t("handyphone.voice.error") : voiceTime(active && pos > 0 ? pos : dur), wx, y + h - 3.4f);
+		// À direita: a velocidade enquanto esta toca; senão o microfone (destaque = não ouvida).
+		float rx = x + w - rightW / 2f - 2;
+		if (active && !failed) {
+			String label = speedLabel(os.voiceSpeed());
+			g.setFont(Ui.font(Font.BOLD, 6.4f));
+			float lw = Math.max(16, Ui.textWidth(g, label) + 6);
+			boolean down = visible && hit("voicespeed:" + m.seq(), rx - 11, hitTop, 22, hitBottom - hitTop, PhoneSound.BUTTON, os::voiceCycleSpeed);
+			g.setColor(mine ? new Color(255, 255, 255, down ? 90 : 60) : new Color(down ? 0xC4C8D2 : 0xE2E4EA));
+			g.fill(new RoundRectangle2D.Float(rx - lw / 2f, cy - 6, lw, 12, 12, 12));
+			g.setColor(mine ? Color.WHITE : INK);
+			Ui.centered(g, label, rx, cy + 2.3f);
+		} else {
+			boolean unheard = !note.heard();
+			Color micColor = mine ? (note.heard() ? Color.WHITE : new Color(255, 255, 255, 130)) : unheard ? accent : faint;
+			micIcon(g, rx, cy, 0.95f, micColor);
+		}
+	}
+
+	private static String speedLabel(float speed) {
+		return speed == 1f ? "1x" : speed == 2f ? "2x" : Lang.decimal(speed) + "x";
 	}
 
 	/** Menu do cabeçalho: bloquear (ou desbloquear) o número, numa conversa individual; sair do grupo, num grupo. */

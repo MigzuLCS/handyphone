@@ -63,7 +63,9 @@ neoForge {
 			// -Pshots [-Pcall=<número>]: roteiro de capturas "dev" (DevShots, só no ambiente de desenvolvimento), sem o assistente de boas-vindas.
 			// -Pshots=cam: só a câmera, direto no mundo local "New World" (sem servidor; com -Pshaders confere o braço com shader).
 			if (providers.gradleProperty("shots").isPresent()) {
-				def shotsRole = providers.gradleProperty("shots").get() == "cam" ? "cam" : "dev"
+				// -Pshots=act (1.7): a Bia passa por cada atividade com "O que faço" e o Dev a fotografa por trás.
+				def shotsValue = providers.gradleProperty("shots").get()
+				def shotsRole = shotsValue == "cam" ? "cam" : shotsValue == "act" ? "act" : "dev"
 				if (shotsRole == "cam") {
 					programArguments.addAll(["--quickPlaySingleplayer", "New World"])
 				}
@@ -80,7 +82,7 @@ neoForge {
 			programArguments.addAll(joinArgs)
 			// -Pshots: roteiro "bia" (segura o celular, depois atende a ligação que chegar).
 			if (providers.gradleProperty("shots").isPresent()) {
-				systemProperty "hpdev.shots", "bia"
+				systemProperty "hpdev.shots", providers.gradleProperty("shots").get() == "act" ? "biaact" : "bia"
 				systemProperty "handyphone.intro", "off"
 			}
 		}

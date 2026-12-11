@@ -36,7 +36,10 @@ public final class HandyPhoneForgeClient implements ClientPlatform {
 	public static void init(IEventBus modBus, IEventBus gameBus) {
 		// No construtor do mod: o jogo pode desenhar um quadro antes do setup terminar.
 		HandyPhoneMc.setPlatform(new HandyPhoneForgeClient());
-		modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(HandyPhoneMc.EXPAND_KEY));
+		modBus.addListener((RegisterKeyMappingsEvent event) -> {
+			event.register(HandyPhoneMc.EXPAND_KEY);
+			event.register(HandyPhoneMc.SOUND_MODE_KEY);
+		});
 		modBus.addListener((RegisterGuiOverlaysEvent event) -> {
 			event.registerAboveAll("location_hud", (gui, graphics, partialTick, width, height) -> RouteHud.render(graphics, partialTick));
 			event.registerAboveAll("call_hud", (gui, graphics, partialTick, width, height) -> CallHud.render(graphics, partialTick));

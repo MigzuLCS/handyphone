@@ -81,6 +81,20 @@ final class FabricPlayer implements PhonePlayer {
 		return handle.isSpectator();
 	}
 
+	/** O tempo do mundo onde o jogador está, só lido (1.7, app Clima): o celular nunca muda o clima. */
+	@Override
+	public dev.migzu.handyphone.server.WeatherSnapshot weather() {
+		net.minecraft.server.level.ServerLevel level = handle.level();
+		net.minecraft.world.level.saveddata.WeatherData w = level.getWeatherData();
+		net.minecraft.world.level.gamerules.GameRules rules = level.getGameRules();
+		net.minecraft.core.BlockPos pos = handle.blockPosition();
+		int precip = level.getBiome(pos).value().getPrecipitationAt(pos, level.getSeaLevel()).ordinal();
+		return new dev.migzu.handyphone.server.WeatherSnapshot(level.canHaveWeather(),
+			rules.get(net.minecraft.world.level.gamerules.GameRules.ADVANCE_WEATHER), w.isRaining(), w.isThundering(), w.getClearWeatherTime(),
+			w.getRainTime(), w.getThunderTime(), level.getOverworldClockTime(), rules.get(net.minecraft.world.level.gamerules.GameRules.ADVANCE_TIME),
+			precip);
+	}
+
 	@Override
 	public boolean isAdmin() {
 		return dev.migzu.handyphone.server.PhoneCommands.isAdmin(handle);

@@ -59,6 +59,30 @@ public interface PhoneBackend {
 	default void requestClip(long id) {
 	}
 
+	/**
+	 * Envia uma mensagem de voz (1.7, arquivo HPVOICE) para uma conversa; a resposta chega por {@link PhoneOS#applyVoiceUploadResult}.
+	 * Falso se não dá para enviar agora (sem servidor ou servidor antigo).
+	 */
+	default boolean uploadVoice(long conversation, byte[] voice) {
+		return false;
+	}
+
+	/** Pede o arquivo de uma mensagem de voz: chega por {@link PhoneOS#applyVoiceData} ou {@link PhoneOS#applyVoiceUnavailable}. */
+	default void requestVoice(long id) {
+	}
+
+	/** Avisa que a mensagem de voz {@code seq} da conversa foi ouvida até o fim (o remetente vê). */
+	default void voiceHeard(long conversation, int seq) {
+	}
+
+	/** "Digitando" (1.7): o estado nesta conversa ({@code PhonePayloads.TYPING_*}); servidor antigo: nada. */
+	default void typing(long conversation, int state) {
+	}
+
+	/** O app Clima está aberto (1.7): o servidor manda o tempo agora e avisa quando mudar. */
+	default void requestWeather() {
+	}
+
 	/** Apaga uma foto da galeria. */
 	void deletePhoto(long id);
 

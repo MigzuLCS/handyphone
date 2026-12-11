@@ -48,6 +48,10 @@ public final class PhoneWorldModel {
 	 */
 	public static final java.util.Map<java.util.UUID, int[]> REMOTE = new java.util.HashMap<>();
 
+	/** O que a tela dos outros mostra (1.7, {@code PhonePayloads.ACTIVITY_*}), como o servidor contou; só de quem escolheu "O que faço".
+	 * Mesma thread e mesma vida do {@link #REMOTE}. */
+	public static final java.util.Map<java.util.UUID, Integer> ACTIVITY = new java.util.HashMap<>();
+
 	private PhoneWorldModel() {
 	}
 
@@ -60,7 +64,7 @@ public final class PhoneWorldModel {
 		if (entity == mc.player) {
 			// O próprio jogador (F5) sempre se vê com o celular; a opção de privacidade vale só para os outros.
 			pose = localPose();
-			theme = localTheme();
+			theme = screenCode(Math.max(0, localTheme()), localActivity);
 			if (pose == SELFIE && PhoneLens.selfie()) {
 				// Na própria selfie o celular está onde fica a câmera: só o braço esticado aparece (como numa selfie de verdade).
 				theme = HIDDEN_PHONE;
@@ -69,7 +73,7 @@ public final class PhoneWorldModel {
 			int[] remote = REMOTE.get(entity.getUUID());
 			if (remote != null) {
 				pose = remote[0];
-				theme = remote[1];
+				theme = screenCode(remote[1], ACTIVITY.getOrDefault(entity.getUUID(), 0));
 			}
 		}
 		if (pose != NONE && (state.isInvisible || state.isSpectator || state.distanceToCameraSq > MAX_DISTANCE * MAX_DISTANCE)) {
@@ -110,10 +114,16 @@ public final class PhoneWorldModel {
 			sinceSent = 0;
 			noneRepeated = false;
 			REMOTE.clear();
+			ACTIVITY.clear();
+			sentActivity = -1;
+			localActivity = 0;
 		});
 		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> {
 			sentCode = -1;
 			REMOTE.clear();
+			ACTIVITY.clear();
+			sentActivity = -1;
+			localActivity = 0;
 		});
 		dev.migzu.handyphone.fabric.client.FabricClientNet.receive(dev.migzu.handyphone.net.PhonePayloads.PhonePoses.TYPE, (packet, ctx) -> {
 			for (dev.migzu.handyphone.net.PhonePayloads.PoseEntry e : packet.entries()) {
@@ -121,8 +131,20 @@ public final class PhoneWorldModel {
 				int pose = e.pose();
 				if (pose <= NONE || pose > dev.migzu.handyphone.net.PhonePayloads.MAX_POSE) {
 					REMOTE.remove(id);
+					ACTIVITY.remove(id);
 				} else {
 					REMOTE.put(id, new int[] {pose, e.theme()});
+				}
+			}
+		});
+		dev.migzu.handyphone.fabric.client.FabricClientNet.receive(dev.migzu.handyphone.net.PhonePayloads.PhoneActivities.TYPE, (packet, ctx) -> {
+			for (dev.migzu.handyphone.net.PhonePayloads.ActivityEntry e : packet.entries()) {
+				java.util.UUID id = new java.util.UUID(e.uuidHigh(), e.uuidLow());
+				int act = e.activity() < 0 || e.activity() > dev.migzu.handyphone.net.PhonePayloads.MAX_ACTIVITY ? 0 : e.activity();
+				if (act == 0) {
+					ACTIVITY.remove(id);
+				} else {
+					ACTIVITY.put(id, act);
 				}
 			}
 		});
@@ -136,7 +158,8 @@ public final class PhoneWorldModel {
 		if (mc.getConnection() == null || mc.player == null) {
 			return;
 		}
-		int pose = PhoneController.INSTANCE.os.settings().showToOthers() ? localPose() : NONE;
+		sendActivity();
+		int pose = PhoneController.INSTANCE.os.settings().othersView() != dev.migzu.handyphone.client.os.PhoneSettings.VIEW_HIDDEN ? localPose() : NONE;
 		int theme = pose == NONE ? 0 : Math.max(0, localTheme());
 		int code = pose * 16 + theme;
 		sinceSent++;
@@ -157,6 +180,34 @@ public final class PhoneWorldModel {
 		noneRepeated = code == sentCode && code == 0;
 		sentCode = code;
 		sinceSent = 0;
+	}
+
+	/** O que a nossa tela mostra para os outros (só com "O que faço"; senão a tela inicial) e o que o servidor já sabe (-1 = nada). */
+	private static int localActivity, sentActivity = -1;
+
+	/** Tema (8 bits de baixo) e atividade juntos: o código que {@link PhoneDisplay#stillTexture} recebe. */
+	static int screenCode(int theme, int activity) {
+		return theme | activity << 8;
+	}
+
+	/**
+	 * 1.7: a atividade da tela (Ajustes > Privacidade > "O que faço"), mandada só quando muda. Servidor sem o canal (antigo, ou sem o mod):
+	 * nada é mandado, e o F5 mostra a mesma coisa que os outros veriam.
+	 */
+	private static void sendActivity() {
+		PhoneOS os = PhoneController.INSTANCE.os;
+		int act = dev.migzu.handyphone.net.PhonePayloads.ACTIVITY_HOME;
+		if (os.settings().othersView() == dev.migzu.handyphone.client.os.PhoneSettings.VIEW_ACTIVITY && localPose() != NONE) {
+			synchronized (os) {
+				act = os.activity();
+			}
+		}
+		localActivity = act;
+		if (act == sentActivity || !dev.migzu.handyphone.fabric.client.FabricClientNet.canSend(dev.migzu.handyphone.net.PhonePayloads.PhoneActivity.TYPE)) {
+			return;
+		}
+		dev.migzu.handyphone.fabric.client.FabricClientNet.send(new dev.migzu.handyphone.net.PhonePayloads.PhoneActivity(act));
+		sentActivity = act;
 	}
 
 	public static boolean holding(HumanoidRenderState state) {

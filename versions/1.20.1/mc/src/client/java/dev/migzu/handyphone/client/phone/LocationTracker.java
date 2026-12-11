@@ -36,6 +36,7 @@ public final class LocationTracker {
 		if (ticks % 5 == 0) {
 			synchronized (os) {
 				os.locationTick();
+				os.musicTick(dev.migzu.handyphone.client.clip.ClipCapture.INSTANCE.recording());
 			}
 		}
 	}

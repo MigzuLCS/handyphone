@@ -158,6 +158,35 @@ final class Ui {
 				g.fill(new Ellipse2D.Float(13.6f, 13.6f, 6.8f, 6.8f));
 			}
 			case "feed" -> feedGlyph(g, fg, hole);
+			case "music" -> {
+				// Duas notas unidas por uma barra inclinada (1.7).
+				g.fill(new Ellipse2D.Float(7f, 21.5f, 8.6f, 6.6f));
+				g.fill(new Ellipse2D.Float(18.6f, 19f, 8.6f, 6.6f));
+				g.fill(new Rectangle2D.Float(13.4f, 9.5f, 2.2f, 15.5f));
+				g.fill(new Rectangle2D.Float(25f, 7f, 2.2f, 15.5f));
+				Path2D beam = new Path2D.Float();
+				beam.moveTo(13.4f, 9.5f);
+				beam.lineTo(27.2f, 5.5f);
+				beam.lineTo(27.2f, 10.5f);
+				beam.lineTo(13.4f, 14.5f);
+				beam.closePath();
+				g.fill(beam);
+			}
+			case "weather" -> {
+				// Sol atrás de uma nuvem (1.7): o sol com raios no alto à direita, a nuvem com contorno da cor do fundo por cima.
+				g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+				for (int i = 0; i < 8; i++) {
+					double ang = i * Math.PI / 4;
+					g.draw(new Line2D.Double(21 + Math.cos(ang) * 7.6, 12.5 + Math.sin(ang) * 7.6, 21 + Math.cos(ang) * 9.6, 12.5 + Math.sin(ang) * 9.6));
+				}
+				g.fill(new Ellipse2D.Float(16, 7.5f, 10, 10));
+				Path2D cloud = WeatherApp.cloud(5.5f, 15f, 21f);
+				g.setColor(hole);
+				g.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+				g.draw(cloud);
+				g.setColor(fg);
+				g.fill(cloud);
+			}
 			default -> {
 				g.fill(new Ellipse2D.Float(15, 7.5f, 4.4f, 4.4f));
 				g.fill(new RoundRectangle2D.Float(15, 14, 4.4f, 13, 3, 3));
@@ -190,6 +219,40 @@ final class Ui {
 		g.fill(new Rectangle2D.Float(9.8f, 14f, 3.6f, 3.6f));
 		g.fill(new Rectangle2D.Float(13.4f, 15.8f, 3.6f, 1.8f));
 		g.fill(new Rectangle2D.Float(19.4f, 9.6f, 2.8f, 2.8f));
+		g.setTransform(t);
+	}
+
+	/**
+	 * Ícone do modo do celular (1.7), centrado em (cx, cy), com uns 9 pontos de altura em {@code scale} 1: sino (Som), celular com ondas
+	 * (Vibrar), sino riscado (Silencioso).
+	 */
+	static void soundModeIcon(Graphics2D g, int mode, float cx, float cy, float scale, Color color) {
+		java.awt.geom.AffineTransform t = g.getTransform();
+		java.awt.Stroke oldStroke = g.getStroke();
+		g.translate(cx, cy);
+		g.scale(scale, scale);
+		g.setColor(color);
+		g.setStroke(new BasicStroke(1.1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		if (mode == PhoneSettings.MODE_VIBRATE) {
+			g.draw(new RoundRectangle2D.Float(-2.4f, -4.2f, 4.8f, 8.4f, 1.6f, 1.6f));
+			g.draw(new Line2D.Float(-4.4f, -2f, -4.4f, 2f));
+			g.draw(new Line2D.Float(4.4f, -2f, 4.4f, 2f));
+			g.draw(new Line2D.Float(-6f, -1f, -6f, 1f));
+			g.draw(new Line2D.Float(6f, -1f, 6f, 1f));
+		} else {
+			Path2D.Float bell = new Path2D.Float();
+			bell.moveTo(-3.8f, 2.4f);
+			bell.curveTo(-2.7f, 1f, -3.1f, -4f, 0f, -4f);
+			bell.curveTo(3.1f, -4f, 2.7f, 1f, 3.8f, 2.4f);
+			bell.closePath();
+			g.fill(bell);
+			g.fill(new Ellipse2D.Float(-1.2f, 2.8f, 2.4f, 2.4f));
+			if (mode == PhoneSettings.MODE_SILENT) {
+				g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+				g.draw(new Line2D.Float(-4.6f, -4.6f, 4.6f, 4.8f));
+			}
+		}
+		g.setStroke(oldStroke);
 		g.setTransform(t);
 	}
 }

@@ -103,6 +103,23 @@ final class PaperPlayer implements PhonePlayer {
 		return handle.getGameMode() == GameMode.SPECTATOR;
 	}
 
+	/**
+	 * O tempo do mundo onde o jogador está, só lido (1.7, app Clima): o celular nunca muda o clima. O Bukkit não diz o que cai do céu de cada
+	 * bioma: vai pela temperatura do bloco (a do jogo, com a altura), como o jogo decide neve; acima de 1 são os biomas secos do vanilla (deserto,
+	 * savana, badlands, temperatura 2), onde não chove.
+	 */
+	@Override
+	@SuppressWarnings("deprecation")
+	public dev.migzu.handyphone.server.WeatherSnapshot weather() {
+		org.bukkit.World world = handle.getWorld();
+		double temp = handle.getLocation().getBlock().getTemperature();
+		int precip = temp > 1.0 ? PhonePayloads.PRECIP_NONE : temp < 0.15 ? PhonePayloads.PRECIP_SNOW : PhonePayloads.PRECIP_RAIN;
+		return new dev.migzu.handyphone.server.WeatherSnapshot(world.hasSkyLight() && !world.hasCeiling(),
+			!Boolean.FALSE.equals(world.getGameRuleValue(org.bukkit.GameRules.ADVANCE_WEATHER)), world.hasStorm(), world.isThundering(),
+			world.getClearWeatherDuration(), world.getWeatherDuration(), world.getThunderDuration(), world.getFullTime(),
+			!Boolean.FALSE.equals(world.getGameRuleValue(org.bukkit.GameRules.ADVANCE_TIME)), precip);
+	}
+
 	@Override
 	public boolean isAdmin() {
 		return handle.hasPermission(PaperCommands.PERMISSION);

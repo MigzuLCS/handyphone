@@ -81,6 +81,21 @@ final class ForgePlayer implements PhonePlayer {
 		return handle.isSpectator();
 	}
 
+	/** O tempo do mundo onde o jogador está, só lido (1.7, app Clima): o celular nunca muda o clima. */
+	@Override
+	public dev.migzu.handyphone.server.WeatherSnapshot weather() {
+		net.minecraft.server.level.ServerLevel level = (net.minecraft.server.level.ServerLevel) handle.level();
+		net.minecraft.world.level.storage.ServerLevelData data = level.getServer().getWorldData().overworldData();
+		net.minecraft.world.level.GameRules rules = level.getGameRules();
+		net.minecraft.core.BlockPos pos = handle.blockPosition();
+		int precip = level.getBiome(pos).value().getPrecipitationAt(pos).ordinal();
+		// O jogo (ServerLevel.advanceWeatherCycle) só tem clima em dimensão com luz do céu: o Nether e o End não têm.
+		return new dev.migzu.handyphone.server.WeatherSnapshot(level.dimensionType().hasSkyLight(),
+			rules.getBoolean(net.minecraft.world.level.GameRules.RULE_WEATHER_CYCLE), level.getLevelData().isRaining(),
+			level.getLevelData().isThundering(), data.getClearWeatherTime(), data.getRainTime(), data.getThunderTime(), level.getDayTime(),
+			rules.getBoolean(net.minecraft.world.level.GameRules.RULE_DAYLIGHT), precip);
+	}
+
 	@Override
 	public boolean isAdmin() {
 		return ForgeCommands.isAdmin(handle);

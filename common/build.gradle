@@ -38,6 +38,11 @@ dependencies {
 	compileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
 	// Sem as dependências dele (o Adventure 5 pede Java 21): o SquaremapLink só usa SquaremapProvider e WorldIdentifier.
 	compileOnly("xyz.jpenilla:squaremap-api:${project.squaremap_api_version}") { transitive = false }
+	// Mensagens de voz (1.7, decisão do Migzu): o celular codifica e decodifica Opus aqui. Todo jar de cliente já leva o Concentus (clipes da 1.6).
+	clientCompileOnly "io.github.jaredmdobson:concentus:${project.concentus_version}"
+	// O microfone das mensagens de voz (VoiceMicLink): só carregada pelo plugin do SVC no cliente.
+	clientCompileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+	testImplementation "io.github.jaredmdobson:concentus:${project.concentus_version}"
 
 	testImplementation "com.google.code.gson:gson:${project.gson_common_version}"
 	testImplementation "org.slf4j:slf4j-api:${project.slf4j_version}"
@@ -61,6 +66,8 @@ java {
 
 test {
 	useJUnitPlatform()
+	// O PortParityTest lê as fontes dos clientes das quatro versões: mudou uma, o teste roda de novo.
+	inputs.files(rootProject.fileTree("versions") { include "*/*/src/client/**" })
 	// Sem enfeite de Natal nos testes (as capturas e as comparações não mudam em dezembro); o WallpaperTest força quando quer.
 	systemProperty "handyphone.season", "off"
 	// Os testes escrevem em pastas temporárias; nada de mundo nem de jogo.

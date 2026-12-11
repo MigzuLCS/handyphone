@@ -34,6 +34,7 @@ public final class HandyPhoneFabricClient implements ClientModInitializer, Clien
 		// O mais cedo possível: o jogo pode desenhar (e os mixins tocarem no celular) antes de terminar de subir.
 		HandyPhoneMc.setPlatform(this);
 		KeyBindingHelper.registerKeyBinding(HandyPhoneMc.EXPAND_KEY);
+		KeyBindingHelper.registerKeyBinding(HandyPhoneMc.SOUND_MODE_KEY);
 		// Na thread principal, com o jogo já montado (o PhoneController lê a pasta do jogo e as opções salvas).
 		ClientLifecycleEvents.CLIENT_STARTED.register(client -> HandyPhoneMc.init());
 		// Pacotes do servidor: chegam na thread de rede (Fabric API do 1.20.1), são lidos ali e entregues na thread do cliente. Pacote ilegível do

@@ -43,6 +43,11 @@ public interface PhonePlayer {
 	boolean isSpectator();
 
 	/** Tem a permissão de administrador do celular (Fabric: nível 3, como {@code /kick}; Paper: {@code handyphone.admin})? */
+	/** O tempo do mundo onde ele está (1.7, app Clima), ou null se a plataforma não sabe ler. Só leitura. */
+	default WeatherSnapshot weather() {
+		return null;
+	}
+
 	default boolean isAdmin() {
 		return false;
 	}

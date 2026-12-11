@@ -36,6 +36,16 @@ abstract class Theme {
 		return n;
 	}
 
+	/** Apps fora do dock por página da tela inicial (1.7): a grade do tema (4x4; o Aero, mais baixo, 4x3; o Clássico, a lateral de 4). */
+	int pageGrid() {
+		return 16;
+	}
+
+	/** Onde o tema desenha as bolinhas de página da tela inicial {x, y, w, h} (1.7); null = o PhoneOS desenha as dele acima do dock. */
+	float[] pageDotsBox(PhoneOS os) {
+		return null;
+	}
+
 	/** Identificador estável, usado para salvar a escolha do jogador. */
 	abstract String id();
 
@@ -159,6 +169,11 @@ abstract class Theme {
 
 	/** Índice do app cujo ícone está no ponto, ou -1. */
 	abstract int iconAt(PhoneOS os, float x, float y);
+
+	/** Área do relógio da tela inicial {x, y, w, h}: tocar nela abre o app Clima (1.7); null se o tema não tem. */
+	float[] clockBox(PhoneOS os) {
+		return null;
+	}
 
 	/** Centro do ícone do app i na tela inicial. */
 	abstract float[] iconCenter(PhoneOS os, int i);

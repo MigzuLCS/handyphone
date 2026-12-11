@@ -43,6 +43,8 @@ public final class PhoneClientNet implements PhoneBackend {
 		final byte[] bytes;
 		final int source;
 		final boolean clip;
+		/** Mensagem de voz (1.7): a conversa de destino, ou −1. */
+		long voiceConv = -1;
 		int nextChunk;
 		boolean endSent;
 		long startedAt;
@@ -88,6 +90,9 @@ public final class PhoneClientNet implements PhoneBackend {
 	/** O clipe pedido agora (1.6 C; um de cada vez), ou -1, e as partes dele chegando. */
 	private long requestedClip = -1;
 	private Download clipDownload;
+	/** A mensagem de voz pedida agora (1.7; uma de cada vez), ou -1, e as partes dela chegando. */
+	private long requestedVoice = -1;
+	private Download voiceDownload;
 	/** Tiles pedidos e ainda não recebidos; só o que foi pedido é aceito. */
 	private final Set<TileKey> requestedTiles = new HashSet<>();
 	private final Map<TileKey, Download> tileDownloads = new HashMap<>();
@@ -231,6 +236,41 @@ public final class PhoneClientNet implements PhoneBackend {
 		});
 		ClientNet.receive(PhonePayloads.PhotoData.TYPE, packet -> INSTANCE.onPhotoData(os, packet));
 		ClientNet.receive(PhonePayloads.ClipData.TYPE, packet -> INSTANCE.onClipData(os, packet));
+		// Mensagens de voz (1.7).
+		ClientNet.receive(PhonePayloads.VoiceInfo.TYPE, packet -> {
+			synchronized (os) {
+				os.applyVoiceInfo(packet.enabled(), packet.maxSeconds());
+			}
+		});
+		ClientNet.receive(PhonePayloads.VoiceMeta.TYPE, packet -> {
+			java.util.Map<Long, PhoneData.VoiceNote> notes = new java.util.LinkedHashMap<>();
+			for (PhonePayloads.VoiceEntry entry : packet.voices()) {
+				notes.put(entry.id(), new PhoneData.VoiceNote(entry.durationMs(), entry.wave(), entry.heard()));
+			}
+			synchronized (os) {
+				os.applyVoiceMeta(notes);
+			}
+		});
+		ClientNet.receive(PhonePayloads.ConvLastVoices.TYPE, packet -> {
+			java.util.Map<Long, Integer> voices = new java.util.HashMap<>();
+			for (PhonePayloads.LastClip entry : packet.voices()) {
+				voices.put(entry.conversation(), entry.seq());
+			}
+			synchronized (os) {
+				os.applyLastVoices(voices);
+			}
+		});
+		ClientNet.receive(PhonePayloads.VoiceData.TYPE, packet -> INSTANCE.onVoiceData(os, packet));
+		ClientNet.receive(PhonePayloads.WeatherInfo.TYPE, packet -> {
+			synchronized (os) {
+				os.applyWeather(packet.flags(), packet.precipitation(), packet.clearTime(), packet.rainTime(), packet.thunderTime(), packet.dayTime());
+			}
+		});
+		ClientNet.receive(PhonePayloads.TypingState.TYPE, packet -> {
+			synchronized (os) {
+				os.applyTyping(packet.conversation(), packet.number(), packet.state());
+			}
+		});
 		ClientNet.receive(PhonePayloads.ClipMeta.TYPE, packet -> {
 			List<PhoneData.GalleryClip> clips = new ArrayList<>();
 			for (PhonePayloads.ClipEntry entry : packet.clips()) {
@@ -250,6 +290,14 @@ public final class PhoneClientNet implements PhoneBackend {
 			}
 		});
 		ClientNet.receive(PhonePayloads.PhotoUnavailable.TYPE, packet -> {
+			if (!packet.thumb() && packet.id() == INSTANCE.requestedVoice) {
+				INSTANCE.requestedVoice = -1;
+				INSTANCE.voiceDownload = null;
+				synchronized (os) {
+					os.applyVoiceUnavailable(packet.id(), packet.retry());
+				}
+				return;
+			}
 			if (!packet.thumb() && packet.id() == INSTANCE.requestedClip) {
 				INSTANCE.requestedClip = -1;
 				INSTANCE.clipDownload = null;
@@ -448,6 +496,8 @@ public final class PhoneClientNet implements PhoneBackend {
 			activeUpload = null;
 			requestedClip = -1;
 			clipDownload = null;
+			requestedVoice = -1;
+			voiceDownload = null;
 			requested.clear();
 			downloads.clear();
 			requestedTiles.clear();
@@ -496,6 +546,101 @@ public final class PhoneClientNet implements PhoneBackend {
 		synchronized (os) {
 			os.applyClipData(packet.id(), bytes);
 		}
+	}
+
+	/** Partes da mensagem de voz pedida: só o id pedido, em ordem, com teto de partes e de bytes (o servidor pode ser hostil). */
+	private void onVoiceData(PhoneOS os, PhonePayloads.VoiceData packet) {
+		if (packet.id() != requestedVoice) {
+			return;
+		}
+		int max = dev.migzu.handyphone.clip.HpVoice.MAX_BYTES;
+		if (packet.index() == 0) {
+			if (packet.count() < 1 || packet.count() > max / PhonePayloads.MAX_CHUNK + 1) {
+				requestedVoice = -1;
+				synchronized (os) {
+					os.applyVoiceUnavailable(packet.id(), false);
+				}
+				return;
+			}
+			voiceDownload = new Download(packet.count());
+		}
+		Download download = voiceDownload;
+		if (download == null || packet.index() != download.next || packet.count() != download.count
+			|| download.bytes.size() + packet.data().length > max) {
+			voiceDownload = null;
+			long id = requestedVoice;
+			requestedVoice = -1;
+			synchronized (os) {
+				os.applyVoiceUnavailable(id, false);
+			}
+			return;
+		}
+		download.bytes.writeBytes(packet.data());
+		download.next++;
+		if (download.next < download.count) {
+			return;
+		}
+		voiceDownload = null;
+		requestedVoice = -1;
+		byte[] bytes = download.bytes.toByteArray();
+		synchronized (os) {
+			os.applyVoiceData(packet.id(), bytes);
+		}
+	}
+
+	@Override
+	public void requestVoice(long id) {
+		Minecraft mc = Minecraft.getInstance();
+		mc.execute(() -> {
+			if (mc.getConnection() != null && ClientNet.canSend(PhonePayloads.VoiceGet.TYPE)) {
+				if (requestedVoice == id && voiceDownload != null) {
+					return;
+				}
+				requestedVoice = id;
+				voiceDownload = null;
+				ClientNet.send(new PhonePayloads.VoiceGet(id));
+			} else {
+				PhoneOS os = PhoneController.INSTANCE.os;
+				synchronized (os) {
+					os.applyVoiceUnavailable(id, false);
+				}
+			}
+		});
+	}
+
+	@Override
+	public void requestWeather() {
+		send(new PhonePayloads.WeatherGet());
+	}
+
+	@Override
+	public void typing(long conversation, int state) {
+		send(new PhonePayloads.Typing(conversation, state));
+	}
+
+	@Override
+	public void voiceHeard(long conversation, int seq) {
+		send(new PhonePayloads.VoiceHeard(conversation, seq));
+	}
+
+	@Override
+	public boolean uploadVoice(long conversation, byte[] voice) {
+		// Chamado fora da thread do jogo (a que codifica); a conexão é conferida dentro do mc.execute.
+		Minecraft mc = Minecraft.getInstance();
+		int session = generation;
+		mc.execute(() -> {
+			if (session == generation && mc.getConnection() != null && ClientNet.canSend(PhonePayloads.VoiceUploadBegin.TYPE)) {
+				PendingUpload upload = new PendingUpload(nextToken++, voice, PhonePayloads.SOURCE_CAMERA, false);
+				upload.voiceConv = conversation;
+				uploadQueue.add(upload);
+			} else {
+				PhoneOS os = PhoneController.INSTANCE.os;
+				synchronized (os) {
+					os.applyVoiceUploadResult(false);
+				}
+			}
+		});
+		return true;
 	}
 
 	@Override
@@ -664,7 +809,9 @@ public final class PhoneClientNet implements PhoneBackend {
 				return;
 			}
 			activeUpload.startedAt = System.currentTimeMillis();
-			if (activeUpload.clip) {
+			if (activeUpload.voiceConv >= 0) {
+				ClientNet.send(new PhonePayloads.VoiceUploadBegin(activeUpload.token, activeUpload.bytes.length, activeUpload.voiceConv));
+			} else if (activeUpload.clip) {
 				ClientNet.send(new PhonePayloads.ClipUploadBegin(activeUpload.token, activeUpload.bytes.length, activeUpload.source));
 			} else {
 				ClientNet.send(new PhonePayloads.UploadBegin(
@@ -676,7 +823,7 @@ public final class PhoneClientNet implements PhoneBackend {
 		PendingUpload upload = activeUpload;
 		int from = upload.nextChunk * PhonePayloads.MAX_CHUNK;
 		if (from < upload.bytes.length) {
-			for (int n = 0; n < (upload.clip ? CLIP_CHUNKS_PER_TICK : 1) && from < upload.bytes.length; n++) {
+			for (int n = 0; n < (upload.clip || upload.voiceConv >= 0 ? CLIP_CHUNKS_PER_TICK : 1) && from < upload.bytes.length; n++) {
 				int to = Math.min(upload.bytes.length, from + PhonePayloads.MAX_CHUNK);
 				ClientNet.send(new PhonePayloads.UploadChunk(upload.nextChunk++, Arrays.copyOfRange(upload.bytes, from, to)));
 				from = upload.nextChunk * PhonePayloads.MAX_CHUNK;
@@ -688,6 +835,11 @@ public final class PhoneClientNet implements PhoneBackend {
 			activeUpload = null;
 			PhoneOS os = PhoneController.INSTANCE.os;
 			synchronized (os) {
+				if (upload.voiceConv >= 0) {
+					os.applyVoiceUploadResult(false);
+					os.notify(Lang.t("handyphone.banner.notice"), Lang.t("handyphone.voice.failed"), -1);
+					return;
+				}
 				if (upload.clip) {
 					os.applyClipUploadResult(false);
 				} else {
@@ -703,10 +855,12 @@ public final class PhoneClientNet implements PhoneBackend {
 		if (activeUpload == null || activeUpload.token != result.token()) {
 			return;
 		}
-		boolean clip = activeUpload.clip;
+		boolean clip = activeUpload.clip, voice = activeUpload.voiceConv >= 0;
 		activeUpload = null;
 		synchronized (os) {
-			if (clip) {
+			if (voice) {
+				os.applyVoiceUploadResult(result.ok());
+			} else if (clip) {
 				os.applyClipUploadResult(result.ok());
 			} else {
 				os.applyUploadResult(result.ok());

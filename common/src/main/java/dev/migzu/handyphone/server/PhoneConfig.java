@@ -29,7 +29,7 @@ public final class PhoneConfig {
 		+ "(camera, gallery, sending in a chat); photos already in conversations can still be downloaded by the people in them; to remove "
 		+ "content use /handyphone wipe. | The server owner can read everything: messages, photos and places are stored as unencrypted JSON "
 		+ "and JPEG files in <world>/handyphone/. | If this file has a JSON error, live location, map, location messages, computer upload, "
-		+ "photos, calls, scroll.in and video clips (with voice recording and GIFs) are turned OFF until you fix it (see the server log). | Calls: they need the Simple Voice Chat mod (on the server "
+		+ "photos, calls, scroll.in, video clips (with voice recording and GIFs) and voice messages are turned OFF until you fix it (see the server log). | Calls: they need the Simple Voice Chat mod (on the server "
 		+ "and on every player); without it the Phone app says calls aren't available. Call audio is relayed by the server and is NOT "
 		+ "recorded. crossDimensionCalls=false stops people in another dimension from hearing the call. Muting someone (/handyphone mute) "
 		+ "also removes their voice from calls. Call audio passes through the server (which, with another plugin, could record it): "
@@ -47,7 +47,12 @@ public final class PhoneConfig {
 		+ "and allowComputerGifs=false refuses GIFs from the computer: both are a CONVENIENCE, not protection (a modified client can ignore the "
 		+ "first and claim a GIF came from the camera). The server checks every clip and decodes each of its frames (JPEG) before storing it. "
 		+ "maxClipSeconds is at most 15; a clip is at most 4 MB (about 2 MB per 10 s of fast movement). Moderation: /handyphone clip remove <id>; /handyphone wipe also "
-		+ "removes clips.";
+		+ "removes clips. | Voice messages (voiceMessagesEnabled): recorded with Simple Voice Chat (the player's own microphone only), stored in "
+		+ "<world>/handyphone/voice/ (voiceQuotaMb per player, voiceTotalMb for the whole server; when a player's space is full, their oldest voice "
+		+ "messages expire). maxVoiceSeconds is at most 120. The server checks the structure of every voice message before storing it. "
+		+ "/handyphone wipe also removes voice messages. | Weather app (weatherEnabled): only READS the world's weather (it never changes it, so "
+		+ "weather mods and plugins keep working); weatherForecast=false hides the forecast (when it will rain or clear up) and shows only the "
+		+ "weather right now.";
 
 	/**
 	 * Aceita fotos enviadas do computador (arrastar ou colar). Desligado, o servidor
@@ -94,6 +99,25 @@ public final class PhoneConfig {
 	 * {@link #allowComputerUpload}, é conveniência, não proteção.
 	 */
 	public boolean allowComputerGifs = true;
+
+	/**
+	 * Mensagens de voz (1.7): gravadas com o Simple Voice Chat e guardadas em {@code <mundo>/handyphone/voice/}. Desligado, o servidor recusa
+	 * novas e o celular esconde o botão; as que já estão em conversas continuam podendo ser ouvidas por quem participa.
+	 */
+	public boolean voiceMessagesEnabled = true;
+	/** App Clima (1.7): o tempo agora e a hora do mundo. Só lê o clima, nunca o muda. */
+	public boolean weatherEnabled = true;
+	/** Mostra a previsão (quando vai chover ou parar, chance nos próximos dias). Desligado: só o tempo agora (há servidores que preferem surpresa). */
+	public boolean weatherForecast = true;
+	/** Duração máxima de uma mensagem de voz, em segundos (1 a 120; padrão 60). */
+	public int maxVoiceSeconds = 60;
+	/**
+	 * Espaço das mensagens de voz por jogador, em megabytes (um minuto tem uns 180 KB). Cheio, as mais antigas dele saem das conversas
+	 * ("áudio expirado") para a nova caber.
+	 */
+	public int voiceQuotaMb = 10;
+	/** Teto de todas as mensagens de voz do servidor somadas, em megabytes. */
+	public int voiceTotalMb = 1024;
 
 	/** Mandar a localização (a atual ou um ponto marcado) em mensagem. Desligado, o servidor recusa e o app esconde as opções. */
 	public boolean locationMessagesEnabled = true;
@@ -190,7 +214,7 @@ public final class PhoneConfig {
 		} catch (IOException | RuntimeException e) {
 			HandyPhoneCore.LOGGER.error(
 				"HandyPhone: {} couldn't be read ({}). For safety these were turned OFF: liveLocationEnabled, mapTilesEnabled, "
-					+ "locationMessagesEnabled, allowComputerUpload, photosEnabled, callsEnabled, publicFeed, clipsEnabled, clipVoiceRecording and allowComputerGifs. The file was not changed; fix the error and restart the server.",
+					+ "locationMessagesEnabled, allowComputerUpload, photosEnabled, callsEnabled, publicFeed, clipsEnabled, clipVoiceRecording, allowComputerGifs and voiceMessagesEnabled. The file was not changed; fix the error and restart the server.",
 				file, e.toString()
 			);
 			return failClosed();
@@ -223,6 +247,8 @@ public final class PhoneConfig {
 		config.clipsEnabled = false;
 		config.clipVoiceRecording = false;
 		config.allowComputerGifs = false;
+		// Mensagens de voz gravam a voz do jogador: o dono pode tê-las desligado.
+		config.voiceMessagesEnabled = false;
 		config.failedClosed = true;
 		return config;
 	}
@@ -246,5 +272,16 @@ public final class PhoneConfig {
 		maxClipSeconds = Math.max(1, Math.min(maxClipSeconds, 15));
 		maxClipsPerPlayer = Math.max(1, Math.min(maxClipsPerPlayer, PhonePayloads.MAX_GALLERY));
 		clipTotalMb = Math.max(clipQuotaMb, Math.min(clipTotalMb, 1_000_000));
+		maxVoiceSeconds = Math.max(1, Math.min(maxVoiceSeconds, dev.migzu.handyphone.clip.HpVoice.MAX_DURATION_MS / 1000));
+		voiceQuotaMb = Math.max(1, Math.min(voiceQuotaMb, 1024));
+		voiceTotalMb = Math.max(voiceQuotaMb, Math.min(voiceTotalMb, 1_000_000));
+	}
+
+	public long voiceQuotaBytes() {
+		return Math.max(1, voiceQuotaMb) * 1024L * 1024L;
+	}
+
+	public long voiceTotalBytes() {
+		return Math.max(1, voiceTotalMb) * 1024L * 1024L;
 	}
 }

@@ -49,6 +49,7 @@ public final class HandyPhoneFabricClient implements ClientModInitializer, Clien
 		// A categoria da tecla em Controles: o mc cria o mesmo record (igual pelo id); o jogo só a lista se for registrada.
 		KeyMapping.Category.register(HandyPhoneMc.CATEGORY.id());
 		KeyBindingHelper.registerKeyBinding(HandyPhoneMc.EXPAND_KEY);
+		KeyBindingHelper.registerKeyBinding(HandyPhoneMc.SOUND_MODE_KEY);
 		for (PacketType<?> type : PhonePayloads.TO_CLIENT) {
 			ClientPlayNetworking.registerGlobalReceiver(FabricNet.type(type), (packet, ctx) -> ClientNet.dispatch(packet.payload()));
 		}

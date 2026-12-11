@@ -27,7 +27,12 @@ public final class PoseService {
 	private final PhoneService service;
 	/** Pose atual de quem está com o celular fora: UUID -> código (pose * 16 + tema). Ausente = guardado. */
 	private final Map<UUID, Integer> poses = new HashMap<>();
-	/** O que cada jogador já recebeu: quem olha -> (quem segura -> código). */
+	/**
+	 * O que a tela de quem segura mostra (1.7, {@code PhonePayloads.ACTIVITY_*}), só de quem escolheu "Mostrar o que estou fazendo" (os outros
+	 * mandam sempre a tela inicial). Ausente = tela inicial.
+	 */
+	private final Map<UUID, Integer> activities = new HashMap<>();
+	/** O que cada jogador já recebeu: quem olha -> (quem segura -> código, com a atividade em {@code código >> 8}). */
 	private final Map<UUID, Map<UUID, Integer>> sent = new HashMap<>();
 	private boolean dirty;
 	private int ticks;
@@ -62,7 +67,21 @@ public final class PoseService {
 		}
 	}
 
+	/** Pacote {@code PhoneActivity}: valor fora da faixa vira a tela inicial. */
+	void onActivity(PhonePlayer player, PhonePayloads.PhoneActivity packet) {
+		int activity = packet.activity();
+		if (activity < 0 || activity > PhonePayloads.MAX_ACTIVITY) {
+			activity = PhonePayloads.ACTIVITY_HOME;
+		}
+		UUID id = player.getUUID();
+		Integer before = activity == PhonePayloads.ACTIVITY_HOME ? activities.remove(id) : activities.put(id, activity);
+		if ((before == null ? PhonePayloads.ACTIVITY_HOME : before) != activity && poses.containsKey(id)) {
+			dirty = true;
+		}
+	}
+
 	void onDisconnect(UUID uuid) {
+		activities.remove(uuid);
 		if (poses.remove(uuid) != null) {
 			dirty = true;
 		}
@@ -104,6 +123,7 @@ public final class PoseService {
 			if (!viewer.canSend(PhonePayloads.PhonePoses.TYPE)) {
 				continue;
 			}
+			boolean seesActivity = viewer.canSend(PhonePayloads.PhoneActivities.TYPE);
 			UUID viewerId = viewer.getUUID();
 			viewers.add(viewerId);
 			Map<UUID, Integer> now = new HashMap<>();
@@ -116,14 +136,27 @@ public final class PoseService {
 				}
 				double dx = holder.getX() - vx, dy = holder.getY() - vy, dz = holder.getZ() - vz;
 				if (dx * dx + dy * dy + dz * dz <= RANGE * RANGE) {
-					now.put(holderId, poses.get(holderId));
+					int activity = activities.getOrDefault(holderId, PhonePayloads.ACTIVITY_HOME);
+					// Quem bloqueou (ou foi bloqueado) vê o celular na mão, mas nunca o que está na tela (1.7: bloqueio vale nos dois sentidos).
+					if (activity != PhonePayloads.ACTIVITY_HOME && (service.isBlocked(viewerId, holderId) || service.isBlocked(holderId, viewerId))) {
+						activity = PhonePayloads.ACTIVITY_HOME;
+					}
+					now.put(holderId, poses.get(holderId) + (activity << 8));
 				}
 			}
 			Map<UUID, Integer> before = sent.getOrDefault(viewerId, Map.of());
 			List<PhonePayloads.PoseEntry> changes = new ArrayList<>();
+			List<PhonePayloads.ActivityEntry> acts = new ArrayList<>();
 			for (Map.Entry<UUID, Integer> e : now.entrySet()) {
-				if (!e.getValue().equals(before.get(e.getKey()))) {
-					changes.add(entry(e.getKey(), e.getValue()));
+				Integer old = before.get(e.getKey());
+				int code = e.getValue();
+				if (old == null || (old & 0xFF) != (code & 0xFF)) {
+					changes.add(entry(e.getKey(), code));
+				}
+				// Quem acabou de entrar no alcance com a tela inicial não precisa de aviso (o celular de quem olha começa nela).
+				int act = code >> 8, oldAct = old == null ? PhonePayloads.ACTIVITY_HOME : old >> 8;
+				if (seesActivity && act != oldAct) {
+					acts.add(new PhonePayloads.ActivityEntry(e.getKey().getMostSignificantBits(), e.getKey().getLeastSignificantBits(), act));
 				}
 			}
 			for (UUID gone : before.keySet()) {
@@ -131,11 +164,15 @@ public final class PoseService {
 					changes.add(entry(gone, code(PhonePayloads.POSE_NONE, 0)));
 				}
 			}
-			if (changes.isEmpty()) {
+			if (changes.isEmpty() && acts.isEmpty()) {
 				continue;
 			}
 			for (int from = 0; from < changes.size(); from += PhonePayloads.MAX_POSES) {
 				viewer.send(new PhonePayloads.PhonePoses(List.copyOf(changes.subList(from, Math.min(changes.size(), from + PhonePayloads.MAX_POSES)))));
+			}
+			// Depois das poses: quem acabou de aparecer já está na lista de quem olha quando a atividade chega.
+			for (int from = 0; from < acts.size(); from += PhonePayloads.MAX_POSES) {
+				viewer.send(new PhonePayloads.PhoneActivities(List.copyOf(acts.subList(from, Math.min(acts.size(), from + PhonePayloads.MAX_POSES)))));
 			}
 			if (now.isEmpty()) {
 				sent.remove(viewerId);
@@ -147,12 +184,18 @@ public final class PoseService {
 	}
 
 	private static PhonePayloads.PoseEntry entry(UUID id, int code) {
-		return new PhonePayloads.PoseEntry(id.getMostSignificantBits(), id.getLeastSignificantBits(), code / 16, code % 16);
+		int pose = code & 0xFF;
+		return new PhonePayloads.PoseEntry(id.getMostSignificantBits(), id.getLeastSignificantBits(), pose / 16, pose % 16);
 	}
 
 	/** Só para os testes: a pose atual guardada de um jogador (0 = guardado). */
 	int poseOf(UUID uuid) {
 		Integer code = poses.get(uuid);
 		return code == null ? PhonePayloads.POSE_NONE : code / 16;
+	}
+
+	/** Só para os testes: a atividade guardada de um jogador (1.7; 0 = tela inicial). */
+	int activityOf(UUID uuid) {
+		return activities.getOrDefault(uuid, PhonePayloads.ACTIVITY_HOME);
 	}
 }
