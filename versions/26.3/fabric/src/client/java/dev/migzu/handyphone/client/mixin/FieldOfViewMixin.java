@@ -20,6 +20,9 @@ public abstract class FieldOfViewMixin {
 		Minecraft mc = Minecraft.getInstance();
 		if (zoom > 1f && firstPerson && (Object) this == mc.player) {
 			cir.setReturnValue(cir.getReturnValueF() * PhoneLens.fovModifier(zoom, mc.options.fov().get()));
+		} else if (PhoneLens.callSelfie() && firstPerson && (Object) this == mc.player) {
+			// Selfie real da videochamada: lente mais aberta (a mão continua com o campo de visão dela).
+			cir.setReturnValue(cir.getReturnValueF() * PhoneLens.CALL_SELFIE_FOV);
 		}
 	}
 }

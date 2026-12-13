@@ -163,6 +163,12 @@ public final class PhoneClientNet implements PhoneBackend {
 	public static void tick(net.minecraft.client.Minecraft mc) {
 		INSTANCE.tickUploads();
 		INSTANCE.tickLocalMode(mc, PhoneController.INSTANCE.os);
+		// Videochamada (1.8): a câmera e o "estou olhando" vão ao servidor só quando mudam (também com o celular guardado).
+		PhoneOS os = PhoneController.INSTANCE.os;
+		synchronized (os) {
+			os.videoTick();
+		}
+		dev.migzu.handyphone.client.clip.VideoCallCapture.INSTANCE.tick(os);
 	}
 
 	/** Quem trata cada pacote do servidor; uma vez, na inicialização do cliente. */
@@ -264,6 +270,11 @@ public final class PhoneClientNet implements PhoneBackend {
 		ClientNet.receive(PhonePayloads.WeatherInfo.TYPE, packet -> {
 			synchronized (os) {
 				os.applyWeather(packet.flags(), packet.precipitation(), packet.clearTime(), packet.rainTime(), packet.thunderTime(), packet.dayTime());
+			}
+		});
+		ClientNet.receive(PhonePayloads.MapAccess.TYPE, packet -> {
+			synchronized (os) {
+				os.applyMapAccess(packet.flags());
 			}
 		});
 		ClientNet.receive(PhonePayloads.TypingState.TYPE, packet -> {
@@ -456,6 +467,25 @@ public final class PhoneClientNet implements PhoneBackend {
 			}
 			synchronized (os) {
 				os.applyCallLog(entries);
+			}
+		});
+		ClientNet.receive(PhonePayloads.VideoInfo.TYPE, packet -> {
+			synchronized (os) {
+				os.applyVideoInfo(packet.available(), packet.maxVideo(), packet.maxKBps());
+			}
+		});
+		ClientNet.receive(PhonePayloads.VideoState.TYPE, packet -> {
+			List<PhoneData.VideoSlot> slots = new ArrayList<>();
+			for (PhonePayloads.VideoSlot slot : packet.slots()) {
+				slots.add(new PhoneData.VideoSlot(slot.number(), slot.state()));
+			}
+			synchronized (os) {
+				os.applyVideoState(packet.call(), packet.mine(), packet.slotFree(), packet.width(), packet.height(), packet.fps(), slots);
+			}
+		});
+		ClientNet.receive(PhonePayloads.VideoRelay.TYPE, packet -> {
+			synchronized (os) {
+				os.videoFrame(packet.call(), packet.number(), packet.jpeg());
 			}
 		});
 		ClientNet.receive(PhonePayloads.CallUpdate.TYPE, packet -> {
@@ -1170,5 +1200,17 @@ public final class PhoneClientNet implements PhoneBackend {
 	@Override
 	public void callMute(long id, boolean on) {
 		send(new PhonePayloads.CallMute(id, on));
+	}
+
+	@Override
+	public void videoCamera(long call, int state, boolean watching) {
+		send(new PhonePayloads.VideoCamera(call, state, watching));
+	}
+
+	/** Um quadro da própria câmera da videochamada (thread do jogo). */
+	public static void sendVideoFrame(long call, int seq, byte[] jpeg) {
+		if (Minecraft.getInstance().getConnection() != null && ClientNet.canSend(PhonePayloads.VideoFrame.TYPE)) {
+			ClientNet.send(new PhonePayloads.VideoFrame(call, seq, jpeg));
+		}
 	}
 }

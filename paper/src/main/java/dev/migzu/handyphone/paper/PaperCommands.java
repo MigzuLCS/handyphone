@@ -21,7 +21,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
 /**
- * {@code /handyphone mute|unmute|wipe|info <player> [minutes]}, como no Fabric, para quem tem a permissão {@code handyphone.admin}
+ * {@code /handyphone mute|unmute|wipe|info <player> [minutes]} e {@code number <player> <number|random>} (1.8), como no Fabric, para quem tem a permissão {@code handyphone.admin}
  * (padrão: operadores). O jogador é um nome; se não estiver ligado, vale o nome que o servidor já conhece (cache de perfis).
  */
 final class PaperCommands {
@@ -53,6 +53,11 @@ final class PaperCommands {
 					.then(Commands.argument("player", StringArgumentType.word())
 						.suggests((ctx, builder) -> suggestPlayers(builder))
 						.executes(ctx -> run(ctx, PhoneService::adminUnmute))))
+				.then(Commands.literal("number")
+					.then(Commands.argument("player", StringArgumentType.word())
+						.suggests((ctx, builder) -> suggestPlayers(builder))
+						.then(Commands.argument("number", StringArgumentType.word())
+							.executes(ctx -> run(ctx, target -> PhoneService.adminNumber(target, StringArgumentType.getString(ctx, "number")))))))
 				.then(Commands.literal("wipe")
 					.then(Commands.argument("player", StringArgumentType.word())
 						.suggests((ctx, builder) -> suggestPlayers(builder))
@@ -82,7 +87,7 @@ final class PaperCommands {
 					.then(Commands.literal("dismiss")
 						.then(Commands.argument("id", LongArgumentType.longArg(1))
 							.executes(ctx -> show(ctx, PhoneService.adminReportsDismiss(LongArgumentType.getLong(ctx, "id")))))));
-			commands.register(root.build(), "HandyPhone moderation: mute, unmute, wipe and info on a player's phone; scroll.in post removal and reports; video clip removal");
+			commands.register(root.build(), "HandyPhone moderation: mute, unmute, wipe, info and phone number of a player; scroll.in post removal and reports; video clip removal");
 		});
 	}
 

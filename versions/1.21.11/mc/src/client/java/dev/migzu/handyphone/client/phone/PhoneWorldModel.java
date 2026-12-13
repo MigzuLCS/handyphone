@@ -27,6 +27,11 @@ public final class PhoneWorldModel {
 	public static final double MAX_DISTANCE = 30;
 	/** Tema "sem aparelho": a pose do braço vale, mas o celular não é desenhado (a própria selfie). */
 	static final int HIDDEN_PHONE = -1;
+
+	/** O código de "celular escondido" (o braço de selfie sem o aparelho; usado pelo boneco da videochamada). */
+	public static int hiddenPhone() {
+		return HIDDEN_PHONE;
+	}
 	/**
 	 * Altura do aparelho no mundo, em blocos. Maior que um celular de verdade na mão de um jogador (de propósito: de longe precisa dar para
 	 * ver); só vale aqui, na vista de fora. A primeira pessoa tem o próprio tamanho.
@@ -87,6 +92,14 @@ public final class PhoneWorldModel {
 		PhoneController ctrl = PhoneController.INSTANCE;
 		if (!ctrl.isShown() || ctrl.raise.f() <= 0.4f) {
 			return NONE;
+		}
+		PhoneOS os = ctrl.os;
+		synchronized (os) {
+			if (os.callVideoSending()) {
+				// Videochamada (1.8): selfie real = braço esticado; de trás = celular apontado (câmera); o boneco (padrão da frente) = usando,
+				// porque a vista do jogo não muda.
+				return os.callSelfie() ? SELFIE : os.callCamera() == PhoneOS.CALL_CAMERA_BACK ? CAMERA : USE;
+			}
 		}
 		if (!"camera".equals(ctrl.os.openAppId())) {
 			return USE;

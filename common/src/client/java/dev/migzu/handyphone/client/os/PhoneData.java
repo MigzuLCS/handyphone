@@ -55,6 +55,8 @@ public final class PhoneData {
 	 * do celular) e a previsão calculada dele (null enquanto calcula).
 	 */
 	public int weatherFlags, weatherPrecip;
+	/** O dono do servidor desligou o app Mapa / escondeu as coordenadas (pacote {@code MapAccess}, 1.8). */
+	public boolean mapAppOff, mapNoCoords;
 	public int weatherClear = -1, weatherRain = -1, weatherThunder = -1;
 	public long weatherDayTime, weatherAt;
 	public volatile WeatherForecast.Result forecast;
@@ -155,6 +157,23 @@ public final class PhoneData {
 	public final Call call = new Call();
 	/** O histórico de chamadas ("recentes"), da mais recente para a mais antiga. */
 	public final List<CallLogEntry> callLog = new ArrayList<>();
+
+	// ---- videochamada (1.8)
+	/** O servidor tem videochamada (sem o {@code video_info}, servidor 1.7: o botão de vídeo não aparece). */
+	public boolean videoAvailable;
+	/** Câmeras ao mesmo tempo numa chamada e o teto de KB/s de cada celular, segundo o servidor. */
+	public int videoMax = 4, videoMaxKBps = 160;
+	/** O vídeo da chamada, como o servidor mandou ({@code call} = 0: nenhum). */
+	public Video video = Video.NONE;
+
+	/** A câmera de outra pessoa da chamada ({@code VIDEO_*} do protocolo: 1 = ligada, 2 = pausada). */
+	public record VideoSlot(String number, int state) {
+	}
+
+	/** O retrato do vídeo da chamada: a própria câmera no servidor, se cabe mais uma, o tamanho em que mandar e as câmeras dos outros. */
+	public record Video(long call, int mine, boolean slotFree, int width, int height, int fps, List<VideoSlot> slots) {
+		public static final Video NONE = new Video(0, 0, true, 240, 135, 15, List.of());
+	}
 
 	/** Prefixo do texto de uma mensagem de sistema ("saiu:123456"); igual ao {@code PhonePayloads.SYSTEM_LEFT}. */
 	public static final String SYSTEM_LEFT = "saiu:";
@@ -467,6 +486,19 @@ public final class PhoneData {
 				}
 			}
 			return false;
+		}
+
+		/** Uma publicação nova chegou: entra no topo, se a lista já foi baixada e ela é mais nova que todas (a mais velha sai no teto). */
+		public boolean addNewest(FeedPost post) {
+			if (!loaded || !posts.isEmpty() && post.id() <= posts.get(0).id()) {
+				return false;
+			}
+			posts.add(0, post);
+			if (posts.size() > MAX_FEED_POSTS) {
+				posts.remove(posts.size() - 1);
+				more = true;
+			}
+			return true;
 		}
 
 		public FeedPost find(long id) {

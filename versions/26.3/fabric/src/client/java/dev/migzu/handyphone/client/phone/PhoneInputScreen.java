@@ -39,6 +39,9 @@ public class PhoneInputScreen extends Screen {
 
 	@Override
 	public void extractRenderState(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY, final float a) {
+		if (!ctrl.os.settings().controlsHint()) {
+			return;
+		}
 		Component hint = Component.translatable("handyphone.hint.use", HandyPhoneClient.EXPAND_KEY.getTranslatedKeyMessage());
 		graphics.centeredText(this.font, hint, this.width / 2, 6, 0xB0FFFFFF);
 	}

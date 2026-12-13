@@ -29,7 +29,7 @@ public final class PhoneConfig {
 		+ "(camera, gallery, sending in a chat); photos already in conversations can still be downloaded by the people in them; to remove "
 		+ "content use /handyphone wipe. | The server owner can read everything: messages, photos and places are stored as unencrypted JSON "
 		+ "and JPEG files in <world>/handyphone/. | If this file has a JSON error, live location, map, location messages, computer upload, "
-		+ "photos, calls, scroll.in, video clips (with voice recording and GIFs) and voice messages are turned OFF until you fix it (see the server log). | Calls: they need the Simple Voice Chat mod (on the server "
+		+ "photos, calls, scroll.in, video clips (with voice recording and GIFs), voice messages and video calls are turned OFF (and coordinates are hidden) until you fix it (see the server log). | Calls: they need the Simple Voice Chat mod (on the server "
 		+ "and on every player); without it the Phone app says calls aren't available. Call audio is relayed by the server and is NOT "
 		+ "recorded. crossDimensionCalls=false stops people in another dimension from hearing the call. Muting someone (/handyphone mute) "
 		+ "also removes their voice from calls. Call audio passes through the server (which, with another plugin, could record it): "
@@ -52,7 +52,13 @@ public final class PhoneConfig {
 		+ "messages expire). maxVoiceSeconds is at most 120. The server checks the structure of every voice message before storing it. "
 		+ "/handyphone wipe also removes voice messages. | Weather app (weatherEnabled): only READS the world's weather (it never changes it, so "
 		+ "weather mods and plugins keep working); weatherForecast=false hides the forecast (when it will rain or clear up) and shows only the "
-		+ "weather right now.";
+		+ "weather right now. | Video calls (videoCallsEnabled): the phone camera during a call. Frames pass through the server only to the people "
+		+ "in that call and are never stored (another plugin could record them, this mod records nothing). Blocking and /handyphone mute also stop "
+		+ "video. maxVideoParticipants (2 to 8, default 4) is how many people can have the camera on in one call: the server upload grows with the "
+		+ "square of that number (about 80 KB/s per camera per viewer). videoMaxKBps caps what each player sends. | Map app (mapEnabled=false): hides the Map app on every phone and stops serving map tiles (location messages "
+		+ "and live location keep their own options). mapShowCoordinates=false hides coordinates (position numbers) on the phone: in the Map, saved places, "
+		+ "live location, messages and photo info; the map and distances stay. The gamerule reducedDebugInfo does the same. Like the reduced F3 screen, "
+		+ "this is a CONVENIENCE, not protection: a modified client still knows positions.";
 
 	/**
 	 * Aceita fotos enviadas do computador (arrastar ou colar). Desligado, o servidor
@@ -137,6 +143,18 @@ public final class PhoneConfig {
 	public int mapRadiusBlocks = 0;
 	/** Locais salvos por jogador. */
 	public int maxSavedPlaces = 32;
+	/**
+	 * O app Mapa existe (1.8, issue #7). Desligado, o ícone some dos celulares e o servidor não entrega tiles; mensagens de localização e
+	 * localização ao vivo seguem as opções próprias ({@link #locationMessagesEnabled}, {@link #liveLocationEnabled}).
+	 */
+	public boolean mapEnabled = true;
+	/**
+	 * Mostrar coordenadas (números de posição) no celular (1.8, issue #7). Desligado, o celular esconde os números no Mapa, nos locais
+	 * salvos, na localização ao vivo, nas mensagens e nas informações da foto (o mapa e a distância continuam). A gamerule
+	 * {@code reducedDebugInfo} faz o mesmo. <b>É conveniência, não proteção</b>: como o F3 reduzido do jogo, um cliente modificado ainda
+	 * sabe as posições.
+	 */
+	public boolean mapShowCoordinates = true;
 
 	/**
 	 * Liga as ligações de voz (precisam do Simple Voice Chat no servidor). Desligado, o servidor recusa ligar e o app
@@ -149,6 +167,15 @@ public final class PhoneConfig {
 	public int maxCallParticipants = 8;
 	/** Segundos que a ligação toca antes de virar "não atendeu". */
 	public int ringSeconds = 30;
+	/**
+	 * Videochamada (1.8): a câmera do celular durante uma ligação. Os quadros passam pelo servidor só para quem está na chamada e nada
+	 * fica em disco. Desligado, o botão de vídeo some e câmeras ligadas param.
+	 */
+	public boolean videoCallsEnabled = true;
+	/** Pessoas com a câmera ligada ao mesmo tempo numa chamada (de 2 a 8; as outras ficam só na voz). A banda cresce com o quadrado. */
+	public int maxVideoParticipants = 4;
+	/** Teto de vídeo que cada jogador manda, em KB por segundo (240x135 a 15 fps costuma ficar em 75–105 KB/s). */
+	public int videoMaxKBps = 160;
 
 	/** Liga o scroll.in (fotos públicas para o servidor todo, 1.4). Desligado, o servidor recusa tudo e o ícone some do celular. */
 	public boolean publicFeed = true;
@@ -214,7 +241,7 @@ public final class PhoneConfig {
 		} catch (IOException | RuntimeException e) {
 			HandyPhoneCore.LOGGER.error(
 				"HandyPhone: {} couldn't be read ({}). For safety these were turned OFF: liveLocationEnabled, mapTilesEnabled, "
-					+ "locationMessagesEnabled, allowComputerUpload, photosEnabled, callsEnabled, publicFeed, clipsEnabled, clipVoiceRecording, allowComputerGifs and voiceMessagesEnabled. The file was not changed; fix the error and restart the server.",
+					+ "locationMessagesEnabled, allowComputerUpload, photosEnabled, callsEnabled, publicFeed, clipsEnabled, clipVoiceRecording, allowComputerGifs, voiceMessagesEnabled and videoCallsEnabled. The file was not changed; fix the error and restart the server.",
 				file, e.toString()
 			);
 			return failClosed();
@@ -249,6 +276,10 @@ public final class PhoneConfig {
 		config.allowComputerGifs = false;
 		// Mensagens de voz gravam a voz do jogador: o dono pode tê-las desligado.
 		config.voiceMessagesEnabled = false;
+		// A câmera mostra o jogador e o que ele vê: o dono pode tê-la desligado.
+		config.videoCallsEnabled = false;
+		// Modpack de exploração sem coordenadas (1.8): um erro de vírgula não pode mostrá-las de volta.
+		config.mapShowCoordinates = false;
 		config.failedClosed = true;
 		return config;
 	}
@@ -263,6 +294,8 @@ public final class PhoneConfig {
 		maxSavedPlaces = Math.max(1, Math.min(maxSavedPlaces, 100));
 		maxCallParticipants = Math.max(2, Math.min(maxCallParticipants, 32));
 		ringSeconds = Math.max(5, Math.min(ringSeconds, 120));
+		maxVideoParticipants = Math.max(2, Math.min(maxVideoParticipants, 8));
+		videoMaxKBps = Math.max(32, Math.min(videoMaxKBps, 1024));
 		if (!"any".equals(feedPhotoSource)) {
 			feedPhotoSource = "camera";
 		}

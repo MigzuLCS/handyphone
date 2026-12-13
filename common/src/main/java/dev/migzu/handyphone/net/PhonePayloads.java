@@ -77,6 +77,13 @@ public final class PhonePayloads {
 	/** Participantes de uma ligação que cabem em um pacote (o teto real é {@code maxCallParticipants}). */
 	public static final int MAX_CALL_PARTS = 32;
 
+	/** Videochamada (1.8): a câmera de cada participante, como o servidor a repassa. */
+	public static final int VIDEO_OFF = 0, VIDEO_ON = 1, VIDEO_PAUSED = 2;
+	/** Quadro com duas pessoas com vídeo (240x135 a 15 fps) e em grade, com 3 ou mais (160x90 a 10 fps): o celular manda neste tamanho. */
+	public static final int VIDEO_W = 240, VIDEO_H = 135, VIDEO_FPS = 15, VIDEO_GRID_W = 160, VIDEO_GRID_H = 90, VIDEO_GRID_FPS = 10;
+	/** Um quadro JPEG cabe num pacote (o 1.20.1 aceita até 32767 bytes do cliente); 240x135 a q0,65 fica em 5–8 KB. */
+	public static final int MAX_VIDEO_FRAME = 16 * 1024;
+
 	/**
 	 * Celular visto de fora (1.3): o que o jogador está fazendo com ele. Nada da tela viaja, só isto e o tema (índice na lista fixa de
 	 * temas do celular, que o servidor não conhece pelo nome).
@@ -501,6 +508,104 @@ public final class PhonePayloads {
 
 		@Override
 		public PacketType<CallUpdate> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * Videochamada (1.8): existe neste servidor? Enviado na entrada e quando muda, junto com o {@link CallInfo}. Sem este pacote (servidor
+	 * 1.7) o celular esconde o botão de vídeo.
+	 *
+	 * @param available ligado na configuração e com as ligações no ar
+	 * @param maxVideo  pessoas com a câmera ligada ao mesmo tempo numa chamada (as outras ficam só na voz)
+	 * @param maxKBps   teto do que cada celular manda (o celular ajusta a qualidade para caber; o servidor descarta o que passa)
+	 */
+	public record VideoInfo(boolean available, int maxVideo, int maxKBps) implements Payload {
+		public static final PacketType<VideoInfo> TYPE = PacketType.of("video_info", VideoInfo::new);
+
+		private VideoInfo(PhoneBuf buf) {
+			this(buf.readBoolean(), buf.readVarInt(), buf.readVarInt());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeBoolean(available);
+			buf.writeVarInt(maxVideo);
+			buf.writeVarInt(maxKBps);
+		}
+
+		@Override
+		public PacketType<VideoInfo> type() {
+			return TYPE;
+		}
+	}
+
+	/** A câmera de outro participante, vista por quem recebe ({@code VIDEO_*}). */
+	public record VideoSlot(String number, int state) {
+	}
+
+	/**
+	 * O vídeo da chamada do ponto de vista de quem recebe: a própria câmera, se cabe mais uma, o tamanho em que o celular deve mandar e
+	 * quem dos outros tem a câmera ligada ou pausada (os que não aparecem estão sem vídeo). {@code call} = 0: nenhuma chamada com vídeo.
+	 */
+	public record VideoState(long call, int mine, boolean slotFree, int width, int height, int fps, List<VideoSlot> slots) implements Payload {
+		public static final PacketType<VideoState> TYPE = PacketType.of("video_state", VideoState::new);
+		public static final VideoState NONE = new VideoState(0, VIDEO_OFF, false, VIDEO_W, VIDEO_H, VIDEO_FPS, List.of());
+
+		private VideoState(PhoneBuf buf) {
+			this(buf.readVarLong(), buf.readVarInt(), buf.readBoolean(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), readVideoSlots(buf));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(call);
+			buf.writeVarInt(mine);
+			buf.writeBoolean(slotFree);
+			buf.writeVarInt(width);
+			buf.writeVarInt(height);
+			buf.writeVarInt(fps);
+			writeList(buf, slots, (b, slot) -> {
+				b.writeUtf(slot.number(), MAX_NUMBER);
+				b.writeVarInt(slot.state());
+			});
+		}
+
+		@Override
+		public PacketType<VideoState> type() {
+			return TYPE;
+		}
+	}
+
+	private static List<VideoSlot> readVideoSlots(PhoneBuf buf) {
+		int size = buf.readVarInt();
+		if (size < 0 || size > MAX_CALL_PARTS) {
+			throw new IllegalArgumentException("List too large in a HandyPhone packet (video slots): " + size);
+		}
+		List<VideoSlot> list = new ArrayList<>(size);
+		for (int i = 0; i < size; i++) {
+			list.add(new VideoSlot(buf.readUtf(MAX_NUMBER), buf.readVarInt()));
+		}
+		return list;
+	}
+
+	/** Um quadro de vídeo de outro participante, repassado pelo servidor (nada fica em disco). {@code seq} cresce a cada quadro de quem manda. */
+	public record VideoRelay(long call, String number, int seq, byte[] jpeg) implements Payload {
+		public static final PacketType<VideoRelay> TYPE = PacketType.of("video_relay", VideoRelay::new);
+
+		private VideoRelay(PhoneBuf buf) {
+			this(buf.readVarLong(), buf.readUtf(MAX_NUMBER), buf.readVarInt(), buf.readByteArray(MAX_VIDEO_FRAME));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(call);
+			buf.writeUtf(number, MAX_NUMBER);
+			buf.writeVarInt(seq);
+			buf.writeByteArray(jpeg);
+		}
+
+		@Override
+		public PacketType<VideoRelay> type() {
 			return TYPE;
 		}
 	}
@@ -1534,6 +1639,52 @@ public final class PhonePayloads {
 	}
 
 	/** Liga ou desliga o mudo. Quem para de repassar a voz é o servidor. */
+	/**
+	 * A própria câmera na chamada {@code call} ({@code VIDEO_*}) e se o celular está mostrando o vídeo dos outros agora ({@code watching}:
+	 * tela da chamada à vista e celular na mão). O servidor só repassa quadros a quem disse que está assistindo; quem nunca disse (celular
+	 * minimizado, guardado, ou um port sem a tela de vídeo) não recebe nada.
+	 */
+	public record VideoCamera(long call, int state, boolean watching) implements Payload {
+		public static final PacketType<VideoCamera> TYPE = PacketType.of("video_camera", VideoCamera::new);
+
+		private VideoCamera(PhoneBuf buf) {
+			this(buf.readVarLong(), buf.readVarInt(), buf.readBoolean());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(call);
+			buf.writeVarInt(state);
+			buf.writeBoolean(watching);
+		}
+
+		@Override
+		public PacketType<VideoCamera> type() {
+			return TYPE;
+		}
+	}
+
+	/** Um quadro da própria câmera (JPEG básico, no tamanho do {@link VideoState}). */
+	public record VideoFrame(long call, int seq, byte[] jpeg) implements Payload {
+		public static final PacketType<VideoFrame> TYPE = PacketType.of("video_frame", VideoFrame::new);
+
+		private VideoFrame(PhoneBuf buf) {
+			this(buf.readVarLong(), buf.readVarInt(), buf.readByteArray(MAX_VIDEO_FRAME));
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarLong(call);
+			buf.writeVarInt(seq);
+			buf.writeByteArray(jpeg);
+		}
+
+		@Override
+		public PacketType<VideoFrame> type() {
+			return TYPE;
+		}
+	}
+
 	public record CallMute(long id, boolean on) implements Payload {
 		public static final PacketType<CallMute> TYPE = PacketType.of("call_mute", CallMute::new);
 
@@ -2584,6 +2735,33 @@ public final class PhonePayloads {
 		}
 	}
 
+	/** Bits de {@link MapAccess#flags}. */
+	public static final int MAP_APP_OFF = 1, MAP_NO_COORDS = 2;
+
+	/**
+	 * O que o dono do servidor permite no app Mapa (1.8, issue #7): {@link #MAP_APP_OFF} esconde o app; {@link #MAP_NO_COORDS} esconde os
+	 * números de posição (no Mapa, nos locais salvos, na localização ao vivo, nas mensagens e nas informações da foto). Pacote novo: um
+	 * celular 1.7 não o anuncia (não recebe nada) e um servidor 1.7 não o manda (o celular fica com tudo ligado). A gamerule
+	 * {@code reducedDebugInfo} o celular lê do próprio jogo.
+	 */
+	public record MapAccess(int flags) implements Payload {
+		public static final PacketType<MapAccess> TYPE = PacketType.of("map_access", MapAccess::new);
+
+		private MapAccess(PhoneBuf buf) {
+			this(buf.readVarInt());
+		}
+
+		@Override
+		public void write(PhoneBuf buf) {
+			buf.writeVarInt(flags);
+		}
+
+		@Override
+		public PacketType<MapAccess> type() {
+			return TYPE;
+		}
+	}
+
 	/** Pacotes do servidor para o celular, na ordem em que a plataforma os registra. */
 	public static final List<PacketType<?>> TO_CLIENT = List.of(
 		Sync.TYPE,
@@ -2626,7 +2804,11 @@ public final class PhonePayloads {
 		ConvLastVoices.TYPE,
 		TypingState.TYPE,
 		WeatherInfo.TYPE,
-		PhoneActivities.TYPE
+		PhoneActivities.TYPE,
+		VideoInfo.TYPE,
+		VideoState.TYPE,
+		VideoRelay.TYPE,
+		MapAccess.TYPE
 	);
 
 	/** Pacotes do celular para o servidor, na ordem em que a plataforma os registra. */
@@ -2686,7 +2868,9 @@ public final class PhonePayloads {
 		VoiceHeard.TYPE,
 		Typing.TYPE,
 		WeatherGet.TYPE,
-		PhoneActivity.TYPE
+		PhoneActivity.TYPE,
+		VideoCamera.TYPE,
+		VideoFrame.TYPE
 	);
 
 	/** Um pacote do celular: sabe o próprio tipo e se escreve no formato do jogo. */

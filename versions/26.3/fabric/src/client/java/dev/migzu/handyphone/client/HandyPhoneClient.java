@@ -29,19 +29,6 @@ public class HandyPhoneClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
-		// O item do celular só vai à aba criativa onde o servidor o conhece: partida local ou servidor Fabric (com o mod). No plugin Paper (marca
-		// "Paper") ele cairia a conexão ao ser pego; marca desconhecida (proxy) = esconde, o que nunca faz mal (o item não serve para nada).
-		dev.migzu.handyphone.HandyPhone.creativeTabVisible = () -> {
-			net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
-			if (mc.getSingleplayerServer() != null) {
-				return true;
-			}
-			var connection = mc.getConnection();
-			String brand = connection == null ? null : connection.serverBrand();
-			// A marca "fabric" sozinha não basta (servidor Fabric sem o HandyPhone): ele também tem de ter anunciado os canais do celular.
-			return brand != null && brand.toLowerCase(java.util.Locale.ROOT).contains("fabric")
-				&& dev.migzu.handyphone.fabric.client.FabricClientNet.canSend(dev.migzu.handyphone.net.PhonePayloads.Sync.TYPE);
-		};
 		PhoneSounds.register();
 		KeyMappingHelper.registerKeyMapping(EXPAND_KEY);
 		KeyMappingHelper.registerKeyMapping(SOUND_MODE_KEY);

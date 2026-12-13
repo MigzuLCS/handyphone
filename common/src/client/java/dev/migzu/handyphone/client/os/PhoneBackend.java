@@ -203,6 +203,10 @@ public interface PhoneBackend {
 	/** Liga ou desliga o mudo (o servidor é quem para de repassar a voz). */
 	void callMute(long id, boolean on);
 
+	/** Videochamada (1.8): a própria câmera ({@code VIDEO_*}) e se a tela da chamada está à vista. Sem port com vídeo, não faz nada. */
+	default void videoCamera(long call, int state, boolean watching) {
+	}
+
 	/** Usado quando não há servidor com o mod: nenhum pedido faz nada. */
 	PhoneBackend OFFLINE = new PhoneBackend() {
 		@Override

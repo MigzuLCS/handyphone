@@ -513,6 +513,13 @@ final class AvatarService {
 	 * Mudou se {@code viewer} pode ver a foto do celular de {@code owner} (contato salvo ou tirado, primeira mensagem, entrou ou saiu de um grupo):
 	 * o celular dele esquece o que tinha (talvez um "sem foto" de antes) e pede de novo. Sem foto, nada a avisar.
 	 */
+	/** O número de alguém mudou (1.8): quem tinha a foto guardada pelo número antigo recebe "mudou" (a nova vem pela chave nova). */
+	void numberChanged(String old) {
+		for (PhonePlayer p : service.onlinePlayers()) {
+			staleTo(p, KIND_PHONE, old);
+		}
+	}
+
 	void visibilityChanged(UUID owner, UUID viewer) {
 		if (owner == null || viewer == null || owner.equals(viewer) || !data.phone.containsKey(owner)) {
 			return;

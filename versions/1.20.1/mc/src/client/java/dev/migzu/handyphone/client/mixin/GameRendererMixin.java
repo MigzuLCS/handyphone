@@ -37,6 +37,8 @@ public abstract class GameRendererMixin {
 	private void handyphone$advancePhone(final float partialTicks, final long nanoTime, final boolean renderLevel, final CallbackInfo ci) {
 		PhoneController.INSTANCE.advance();
 		PhoneCameraSource.INSTANCE.beginFrame();
+		// O boneco da videochamada (1.8) é desenhado aqui, antes do mundo e fora do pipeline do Iris.
+		dev.migzu.handyphone.client.clip.VideoCallCapture.INSTANCE.beginFrame();
 	}
 
 	/** O FOV da mão muda debaixo d'água, na lava e ao morrer; o desenho do celular compensa (ver PhoneHandRenderer). */

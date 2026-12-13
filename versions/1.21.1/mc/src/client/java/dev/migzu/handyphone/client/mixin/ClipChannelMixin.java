@@ -18,6 +18,17 @@ public abstract class ClipChannelMixin {
 		dev.migzu.handyphone.client.clip.MusicAudioOut.onChannelPlay((Channel) (Object) this);
 	}
 
+	/**
+	 * Fechar qualquer tela ({@code setScreen(null)}) faz o jogo despausar todos os canais ({@code SoundManager.resume}); a música que o
+	 * jogador pausou no app Música tocava um trecho até o próximo tick pausá-la de novo (achado da Kuvshinka, 1.8). Esse canal fica pausado.
+	 */
+	@Inject(method = "unpause", at = @At("HEAD"), cancellable = true)
+	private void handyphone$unpause(CallbackInfo ci) {
+		if (dev.migzu.handyphone.client.clip.MusicAudioOut.keepPaused((Channel) (Object) this)) {
+			ci.cancel();
+		}
+	}
+
 	@Inject(method = {"stop", "destroy"}, at = @At("HEAD"))
 	private void handyphone$stopped(CallbackInfo ci) {
 		ClipSounds.onStopped((Channel) (Object) this);

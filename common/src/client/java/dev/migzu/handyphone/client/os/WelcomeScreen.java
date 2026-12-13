@@ -24,10 +24,27 @@ import java.util.List;
 final class WelcomeScreen extends AppContent {
 	enum Page { HELLO, THEME, WALLPAPER, SHORTCUT, CONTROLS }
 
+	/**
+	 * As Novidades da 1.8 (no mesmo lugar e com os mesmos botões do assistente): uma vez para quem atualizou, revistas pelo app Sobre.
+	 */
+	enum NewsPage {
+		VIDEOCALL("videocall"), SELFIE("selfie"), MUSIC_CARD("music_card"), FEED("feed"), MORE("more");
+
+		final String key;
+
+		NewsPage(String key) {
+			this.key = key;
+		}
+	}
+
 	private static final Color BG_TOP = new Color(0xF6F7FB), BG_BOTTOM = new Color(0xE9ECF4);
 	private static final float PAD = 10f;
 
 	private Page page = Page.HELLO;
+	/** Mostrando as Novidades (e não o assistente), e em qual página. */
+	private boolean news;
+	private int newsIndex;
+	private List<NewsPage> newsPages = List.of();
 
 	Page page() {
 		return page;
@@ -36,6 +53,33 @@ final class WelcomeScreen extends AppContent {
 	/** Volta à primeira tela (ao abrir de novo). */
 	void reset() {
 		page = Page.HELLO;
+		news = false;
+	}
+
+	/** Abre as Novidades na primeira página. */
+	void startNews(PhoneOS os) {
+		news = true;
+		newsIndex = 0;
+		newsPages = List.of(NewsPage.values());
+	}
+
+	boolean showingNews() {
+		return news;
+	}
+
+	/** A página das Novidades à vista (só com {@link #showingNews()}). */
+	NewsPage newsPage() {
+		return newsPages.get(newsIndex);
+	}
+
+	List<NewsPage> newsPages() {
+		return newsPages;
+	}
+
+	/** Só para os testes: as páginas das Novidades (a dos jogos sem o app instalado, para a captura). */
+	void useNewsPages(List<NewsPage> pages) {
+		newsPages = List.copyOf(pages);
+		newsIndex = 0;
 	}
 
 	@Override
@@ -50,6 +94,10 @@ final class WelcomeScreen extends AppContent {
 			os.shortcutKeys().cancelCapture();
 			return true;
 		}
+		if (news) {
+			newsIndex = Math.max(0, newsIndex - 1);
+			return true;
+		}
 		if (page.ordinal() > 0) {
 			page = Page.values()[page.ordinal() - 1];
 		}
@@ -58,6 +106,15 @@ final class WelcomeScreen extends AppContent {
 
 	private void go(PhoneOS os, int delta) {
 		os.shortcutKeys().cancelCapture();
+		if (news) {
+			int next = newsIndex + delta;
+			if (next >= newsPages.size()) {
+				os.finishWelcome();
+				return;
+			}
+			newsIndex = Math.max(0, next);
+			return;
+		}
 		int next = page.ordinal() + delta;
 		if (next >= Page.values().length) {
 			os.finishWelcome();
@@ -72,6 +129,10 @@ final class WelcomeScreen extends AppContent {
 		g.fill(new Rectangle2D.Float(x, y, w, h));
 		float top = y + os.welcomeTopInset(), bottom = y + h - os.welcomeBottomInset();
 		float rx = x + PAD, rw = w - 2 * PAD;
+		if (news) {
+			drawNews(g, os, x, w, top, bottom, rx, rw, accent);
+			return;
+		}
 
 		// Pontos de progresso e "Pular" no alto.
 		int n = Page.values().length;
@@ -109,6 +170,47 @@ final class WelcomeScreen extends AppContent {
 			default -> "handyphone.welcome.next";
 		});
 		if (page == Page.HELLO) {
+			button(g, "welcome:next", nextLabel, rx, by, rw, bh, accent, () -> go(os, 1));
+		} else {
+			float bw = (rw - 6) / 2f;
+			button(g, "welcome:back", Lang.t("handyphone.welcome.back"), rx, by, bw, bh, new Color(0x9096A3), () -> go(os, -1));
+			button(g, "welcome:next", nextLabel, rx + bw + 6, by, bw, bh, accent, () -> go(os, 1));
+		}
+	}
+
+	/** Uma página das Novidades: pontos, "Pular", o selo "Novidades da 1.8", título, texto, a figura e os botões do pé. */
+	private void drawNews(Graphics2D g, PhoneOS os, float x, float w, float top, float bottom, float rx, float rw, Color accent) {
+		int n = newsPages.size();
+		float dotsW = n * 9f;
+		for (int i = 0; i < n; i++) {
+			float cx = x + (w - dotsW) / 2f + i * 9f + 4.5f;
+			boolean on = i == newsIndex;
+			g.setColor(on ? accent : new Color(0xC3C7D2));
+			float r = on ? 3f : 2.2f;
+			g.fill(new Ellipse2D.Float(cx - r, top + 12 - r, 2 * r, 2 * r));
+		}
+		boolean last = newsIndex == n - 1;
+		if (!last) {
+			g.setFont(Ui.font(Font.BOLD, 8f));
+			String skip = Lang.t("handyphone.welcome.skip");
+			float sw = Ui.textWidth(g, skip) + 12;
+			boolean down = hit("welcome:skip", rx + rw - sw, top + 3, sw, 18, PhoneSound.BUTTON, os::finishWelcome);
+			g.setColor(down ? INK : MUTED);
+			Ui.text(g, skip, rx + rw - sw + 6, top + 15);
+		}
+		NewsPage p = newsPage();
+		float cy = top + 30;
+		g.setColor(accent);
+		g.setFont(Ui.font(Font.BOLD, 8f));
+		Ui.text(g, fit(g, Lang.t("handyphone.news.title"), rw), rx, cy + 8);
+		float ry = title(g, Lang.t("handyphone.news." + p.key + ".title"), Lang.t("handyphone.news." + p.key + ".body"), rx, cy + 12, rw);
+		float bh = 24f, by = bottom - bh - 8;
+		float artH = Math.min(150f, by - 8 - ry);
+		if (artH > 30) {
+			NewsArt.draw(g, p, rx, ry + Math.max(0, (by - 8 - ry - artH) / 2f), rw, artH, accent);
+		}
+		String nextLabel = Lang.t(last ? "handyphone.welcome.finish" : "handyphone.welcome.next");
+		if (newsIndex == 0) {
 			button(g, "welcome:next", nextLabel, rx, by, rw, bh, accent, () -> go(os, 1));
 		} else {
 			float bw = (rw - 6) / 2f;

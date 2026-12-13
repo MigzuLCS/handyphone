@@ -44,6 +44,12 @@ final class DevShots {
 	/** Entrou no mundo: começa o roteiro (uns segundos depois, para o mundo carregar). */
 	static void start() {
 		role = role();
+		if (role.equals("vc")) {
+			// Videochamada (1.8): roteiro próprio, num mundo local criado por ele.
+			VideoCallShots.start();
+			role = "";
+			return;
+		}
 		if (role.isEmpty()) {
 			return;
 		}
@@ -331,6 +337,14 @@ final class DevShots {
 
 	/** Fim de cada tick do cliente. */
 	static void tick(Minecraft mc) {
+		if (FabricLoader.getInstance().isDevelopmentEnvironment() && VideoCallShots.wanted()) {
+			if (mc.player == null) {
+				VideoCallShots.title(mc);
+			} else {
+				VideoCallShots.tick(mc);
+			}
+			return;
+		}
 		if (mc.player == null || role.isEmpty()) {
 			return;
 		}

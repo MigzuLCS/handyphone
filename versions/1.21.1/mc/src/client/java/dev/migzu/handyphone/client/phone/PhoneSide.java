@@ -17,7 +17,7 @@ import net.minecraft.util.Mth;
  * indicador de volume que aparece ao lado delas por um instante, e o cartão "tocando agora" que flutua à direita, no alto, quando há
  * música tocando ou pausada. Tudo no espaço local do aparelho (face em z = 0, altura 1), paralelo à face: o clique é a mesma conta do
  * raio da tela ({@link PhoneController#pickPlane}). Só respondem ao clique com o celular expandido (a {@link PhoneInputScreen} é quem
- * chama {@link #click}); na mão, só aparecem. O cartão é uma imagem do PhoneOS ({@link PhoneDisplay#CARD_TEXTURE}), refeita só quando muda.
+ * chama {@link #click}); na mão as teclas nem aparecem (entram no corpo) e o cartão só aparece. O cartão é uma imagem do PhoneOS ({@link PhoneDisplay#CARD_TEXTURE}), refeita só quando muda.
  */
 public final class PhoneSide {
 	private static final float UNIT = 1f / PhoneOS.FACE_H;
@@ -134,12 +134,18 @@ public final class PhoneSide {
 		}
 		frameDt = dt;
 		int[] colors = ctrl.os.sideKeyColors();
+		// As teclas só aparecem com o celular expandido, que é quando funcionam; na mão (andando) entram no corpo e somem, saindo e
+		// entrando junto com a animação de expandir (pedido do Migzu, 2026-12-13).
+		float shown = Mth.clamp(ctrl.expand.f(), 0f, 1f);
+		if (shown <= 0.01f) {
+			return List.of();
+		}
 		// Paradas (quase sempre): as mesmas do quadro anterior, sem montar nada.
-		boolean still = sink[0] == 0f && sink[1] == 0f;
+		boolean still = sink[0] == 0f && sink[1] == 0f && shown >= 1f;
 		if (still && restKeys != null && restColors[0] == colors[0] && restColors[1] == colors[1]) {
 			return restKeys;
 		}
-		float plusOut = Mth.lerp(sink[0], KEY_OUT, KEY_PRESSED_OUT), minusOut = Mth.lerp(sink[1], KEY_OUT, KEY_PRESSED_OUT);
+		float plusOut = Mth.lerp(sink[0], KEY_OUT, KEY_PRESSED_OUT) * shown, minusOut = Mth.lerp(sink[1], KEY_OUT, KEY_PRESSED_OUT) * shown;
 		float x0 = EDGE - 0.004f, markZ = KEY_Z1 + 0.0006f;
 		float px = EDGE + plusOut - KEY_OUT * 0.47f, py = (PLUS_Y0 + PLUS_Y1) / 2f;
 		float mx = EDGE + minusOut - KEY_OUT * 0.47f, my = (MINUS_Y0 + MINUS_Y1) / 2f;

@@ -14,7 +14,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class HudMixin {
 	@Inject(method = "extractCrosshair", at = @At("HEAD"), cancellable = true)
 	private void handyphone$hideCrosshair(final GuiGraphicsExtractor graphics, final DeltaTracker deltaTracker, final CallbackInfo ci) {
-		if (PhoneController.INSTANCE.isExpanded()) {
+		// Também na selfie (a vista virada para o rosto, inclusive com o celular na mão): a mira não aponta para nada (1.8).
+		if (PhoneController.INSTANCE.isExpanded() || dev.migzu.handyphone.client.phone.PhoneLens.selfie()) {
 			ci.cancel();
 		}
 	}

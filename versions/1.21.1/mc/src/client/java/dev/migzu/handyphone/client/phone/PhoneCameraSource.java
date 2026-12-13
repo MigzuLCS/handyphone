@@ -158,7 +158,9 @@ public final class PhoneCameraSource implements PhoneCamera {
 			return false;
 		}
 		synchronized (this) {
-			if (!previewActive && shotCallback == null && !ClipCapture.INSTANCE.recording()) {
+			// A câmera de trás da videochamada (1.8) também precisa do quadro sem o celular.
+			if (!previewActive && shotCallback == null && !ClipCapture.INSTANCE.recording()
+				&& !dev.migzu.handyphone.client.clip.VideoCallCapture.INSTANCE.sendingRear()) {
 				return false;
 			}
 		}
@@ -240,6 +242,8 @@ public final class PhoneCameraSource implements PhoneCamera {
 				onWorldRenderedImpl(target);
 				// Clipe de vídeo (1.6): os quadros saem do mesmo ponto, sem a mão e sem a interface.
 				ClipCapture.INSTANCE.onWorldRendered(target);
+				// Videochamada (1.8): do mesmo ponto (com shader, só os quadros sem a mão).
+				dev.migzu.handyphone.client.clip.VideoCallCapture.INSTANCE.onWorldRendered(target);
 			}
 		} finally {
 			PhoneStats.hookNanos += System.nanoTime() - hookStart;

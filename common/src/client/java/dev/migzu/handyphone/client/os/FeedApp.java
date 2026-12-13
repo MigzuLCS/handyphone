@@ -53,6 +53,8 @@ final class FeedApp extends AppContent {
 	private final Field comment = new Field(150, false);
 	/** Publicação com o menu "⋮" aberto (apagar, denunciar e, para administradores, o id), ou null. */
 	private FeedPost menuPost;
+	/** A publicação do topo no último desenho do feed (para a vista não pular quando chega uma nova). */
+	private long feedTopId;
 
 	@Override
 	void opened(PhoneOS os) {
@@ -255,6 +257,17 @@ final class FeedApp extends AppContent {
 			heights[i] = cardHeight(g, os, list.posts.get(i), cw);
 			total += heights[i] + CARD_GAP;
 		}
+		// Publicação nova no topo (1.8) com a lista rolada: a vista fica onde estava, sem pular.
+		long topId = list.posts.isEmpty() ? 0 : list.posts.get(0).id();
+		if (topId != feedTopId && feedScroll > 0 && feedTopId != 0) {
+			for (int i = 0; i < heights.length && list.posts.get(i).id() != feedTopId; i++) {
+				if (list.posts.get(i).id() < feedTopId) {
+					break;
+				}
+				feedScroll += heights[i] + CARD_GAP;
+			}
+		}
+		feedTopId = topId;
 		float footer = list.more || list.loading ? 26 : 8;
 		feedMax = Math.max(0, total + footer - viewH);
 		feedScroll = Math.max(0, Math.min(feedScroll, feedMax));
@@ -323,8 +336,9 @@ final class FeedApp extends AppContent {
 		g.fill(new RoundRectangle2D.Float(x, y, w, h, 10, 10));
 		authorRow(g, os, post, x, y, w, clipTop, clipH, accent);
 		float py = y + 24, ph = photoHeight(os, post, w);
-		BufferedImage img = image(os, post.photo());
 		float vy = Math.max(py, clipTop), vh = Math.min(py + ph, clipTop + clipH) - vy;
+		// A miniatura (128 px) fica borrada no cartão, que ocupa a largura do app: com a foto mais da metade à vista, pede a inteira (1.8).
+		BufferedImage img = image(os, post.photo(), vh > ph * 0.5f);
 		boolean down = false;
 		if (os.data.clip(post.photo()) != null) {
 			// Clipe (1.6): toca ali mesmo, no cartão; os comentários abrem a publicação, como sempre.
@@ -635,7 +649,7 @@ final class FeedApp extends AppContent {
 		// Clipe (1.6): toca ali mesmo, na publicação, com as curtidas e os comentários embaixo.
 		if (os.data.clip(post.photo()) != null) {
 			float hy = Math.max(cy, y), hh = Math.min(cy + ph, y + viewH) - hy;
-			ClipViewer.drawInline(this, g, os, post.photo(), os.data.photos.thumb(post.photo(), os.backend, os.time), cx, cy, cw, ph, 8, accent,
+			ClipViewer.drawInline(this, g, os, post.photo(), image(os, post.photo(), true), cx, cy, cw, ph, 8, accent,
 				"post:clip", hy, hy + Math.max(0, hh));
 		} else {
 			BufferedImage full = os.data.photos.full(post.photo(), os.backend, os.time);
@@ -944,9 +958,13 @@ final class FeedApp extends AppContent {
 
 	// ------------------------------------------------------------------ peças
 
-	/** A foto do feed: a inteira se já chegou, senão a miniatura (pedida sozinha), senão um quadro cinza. */
-	private static BufferedImage image(PhoneOS os, long photo) {
-		BufferedImage full = os.data.clip(photo) != null ? null : os.data.photos.peekFull(photo);
+	/**
+	 * A foto do feed: a inteira se já chegou, senão a miniatura (pedida sozinha), senão um quadro cinza. Com {@code askFull}, a inteira
+	 * também é pedida (a miniatura aparece enquanto ela não chega).
+	 */
+	private static BufferedImage image(PhoneOS os, long photo, boolean askFull) {
+		// De um clipe, a "foto inteira" é a capa: o primeiro quadro em tamanho cheio (servidor 1.8; o 1.7 manda a miniatura de novo).
+		BufferedImage full = askFull ? os.data.photos.full(photo, os.backend, os.time) : os.data.photos.peekFull(photo);
 		return full != null ? full : os.data.photos.thumb(photo, os.backend, os.time);
 	}
 

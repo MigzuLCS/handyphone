@@ -187,6 +187,11 @@ public final class PhoneService {
 		/** Próximo id de foto; ao carregar, nunca fica abaixo do maior id visto em disco (queda no meio do salvamento). */
 		long nextPhotoId = 1;
 		Map<UUID, Account> accounts = new LinkedHashMap<>();
+		/**
+		 * Números aposentados (1.8, {@code /handyphone number}) e quem os tinha: nunca mais sorteados nem dados a outra pessoa, para ninguém
+		 * receber mensagens e ligações dirigidas a outro. Só voltam ao próprio dono. A 1.7 ignora o campo.
+		 */
+		Map<String, UUID> retiredNumbers = new LinkedHashMap<>();
 	}
 
 	private static final class StoredMessage {
@@ -325,6 +330,8 @@ public final class PhoneService {
 	private final WeatherService weather;
 	/** Ligações de voz (precisam do Simple Voice Chat). */
 	private final CallService calls;
+	/** Videochamada (1.8): a câmera durante uma ligação, por cima do {@link CallService}. */
+	private final VideoService video;
 	private boolean photosAvailable = true;
 	private final Map<UUID, Upload> uploads = new HashMap<>();
 	private final Map<UUID, ArrayDeque<Long>> recentUploads = new HashMap<>();
@@ -389,6 +396,7 @@ public final class PhoneService {
 		this.voices = new PhotoStore(dir, "voice");
 		this.location = new LocationService(this);
 		this.calls = new CallService(this);
+		this.video = new VideoService(this);
 		this.poses = new PoseService(this);
 		this.weather = new WeatherService(this);
 		this.feed = new FeedService(this);
@@ -991,6 +999,42 @@ public final class PhoneService {
 		return clock.getAsLong();
 	}
 
+	CallService callService() {
+		return calls;
+	}
+
+	VideoService videoService() {
+		return video;
+	}
+
+	/** Testes de jogo (1.8): a câmera de uma conta simulada, pelo mesmo caminho do pacote (sem o orçamento). */
+	public static void videoCameraAs(UUID who, long call, int state, boolean watching) {
+		PhoneService service = instance;
+		if (service != null) {
+			service.video.onCamera(who, call, state, watching);
+		}
+	}
+
+	/** Testes de jogo (1.8): um quadro da câmera de uma conta simulada. */
+	public static void videoFrameAs(UUID who, long call, int seq, byte[] jpeg) {
+		PhoneService service = instance;
+		if (service != null) {
+			service.video.onFrame(who, call, seq, jpeg);
+		}
+	}
+
+	/** Testes de jogo (1.8): a câmera de uma conta no servidor ({@code VIDEO_*}). */
+	public static int videoCameraOf(UUID who) {
+		PhoneService service = instance;
+		return service == null ? 0 : service.video.cameraOf(who);
+	}
+
+	/** A videochamada do serviço no ar (testes do common); null fora do ar. */
+	static VideoService videoForTests() {
+		PhoneService service = instance;
+		return service == null ? null : service.video;
+	}
+
 	/** As ligações de voz (para os testes e a administração); null se o serviço não está no ar. */
 	public static CallService calls() {
 		PhoneService service = instance;
@@ -1026,7 +1070,7 @@ public final class PhoneService {
 		int low = digits == 6 ? 100_000 : 1_000_000;
 		while (true) {
 			String number = Integer.toString(low + random.nextInt(low * 9));
-			if (!byNumber.containsKey(number)) {
+			if (!byNumber.containsKey(number) && !data.retiredNumbers.containsKey(number)) {
 				return number;
 			}
 		}
@@ -1092,7 +1136,8 @@ public final class PhoneService {
 			"avisos", "alerta", "alertas", "sistema", "servidor", "admin", "administrador", "moderacao", "moderador", "handyphone", "blockphone", "ligacao",
 			"notices", "alert", "alerts", "system", "server", "administrator", "moderation", "moderator", "owner", "operator",
 			"alerte", "alertes", "administrateur", "moderateur", "serveur", "systeme",
-			"warnung", "betreiber", "оповещение", "оповещения", "администратор", "модератор", "сервер", "система"
+			"warnung", "betreiber", "оповещение", "оповещения", "администратор", "модератор", "сервер", "система",
+			"sistem", "sunucu", "yönetici", "yetkili", "uyarı", "uyari", "uyarılar", "uyarilar"
 		));
 		names = new java.util.HashSet<>(names.stream().map(PhoneService::foldName).toList());
 		for (String code : dev.migzu.handyphone.i18n.LangFile.bundled()) {
@@ -1180,7 +1225,7 @@ public final class PhoneService {
 			if (!(packet instanceof PhonePayloads.PhonePose)) {
 				// A atividade da tela, o pedido do clima e o "digitando" também saem sozinhos: descartados em silêncio.
 				if (!(packet instanceof PhonePayloads.PhoneActivity || packet instanceof PhonePayloads.WeatherGet
-					|| packet instanceof PhonePayloads.Typing)) {
+					|| packet instanceof PhonePayloads.Typing || packet instanceof PhonePayloads.VideoFrame)) {
 					notice(player, "handyphone.notice.unavailable");
 				}
 				return;
@@ -1245,6 +1290,10 @@ public final class PhoneService {
 		route(PhonePayloads.PhonePose.TYPE, 0.5, (s, pl, p) -> s.poses.onPose(pl, p));
 		route(PhonePayloads.PhoneActivity.TYPE, 0.5, (s, pl, p) -> s.poses.onActivity(pl, p));
 		route(PhonePayloads.CallMute.TYPE, 3, (s, pl, p) -> s.calls.mute(pl.getUUID(), p.id(), p.on()));
+		// Videochamada (1.8): ligar a câmera refaz o estado de todos na chamada; os quadros têm balde próprio (fps e KB/s) no VideoService,
+		// então aqui custam quase nada (15 por segundo = 0,75 ficha por segundo).
+		route(PhonePayloads.VideoCamera.TYPE, 1, (s, pl, p) -> s.video.onCamera(pl.getUUID(), p.call(), p.state(), p.watching()));
+		route(PhonePayloads.VideoFrame.TYPE, 0.05, (s, pl, p) -> s.video.onFrame(pl.getUUID(), p.call(), p.seq(), p.jpeg()));
 		// scroll.in (1.4): publicar é caro (e tem limite por dia); curtir é barato, mas leva o estado (repetir não muda nada).
 		route(PhonePayloads.FeedGet.TYPE, 1, (s, pl, p) -> s.feed.onGet(pl, p));
 		route(PhonePayloads.FeedEligibleGet.TYPE, 2, (s, pl, p) -> s.feed.onEligibleGet(pl));
@@ -2894,6 +2943,11 @@ public final class PhoneService {
 			send(player, new PhonePayloads.PhotoUnavailable(packet.id(), packet.thumb(), false));
 			return;
 		}
+		if (photo.isClip() && !packet.thumb()) {
+			// A capa de um clipe (1.8): o primeiro quadro em tamanho cheio, no lugar da miniatura de 128 px.
+			sendClipPoster(player, photo);
+			return;
+		}
 		long cost = asThumb ? photo.thumbSize : photo.size;
 		if (!downloadBuckets.computeIfAbsent(player.getUUID(), k -> new Bucket()).take(cost)) {
 			send(player, new PhonePayloads.PhotoUnavailable(packet.id(), packet.thumb(), true));
@@ -2912,6 +2966,98 @@ public final class PhoneService {
 			int from = i * PhonePayloads.MAX_CHUNK, to = Math.min(bytes.length, from + PhonePayloads.MAX_CHUNK);
 			send(player, new PhonePayloads.PhotoData(photo.id, packet.thumb(), i, count, java.util.Arrays.copyOfRange(bytes, from, to)));
 		}
+	}
+
+	/** Capas de clipe já feitas (id -> JPEG), as mais usadas; feitas a partir do clipe guardado, então valem também para os antigos. */
+	private final Map<Long, byte[]> clipPosters = new LinkedHashMap<>(16, 0.75f, true) {
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<Long, byte[]> eldest) {
+			return size() > CLIP_POSTERS;
+		}
+	};
+	private static final int CLIP_POSTERS = 32;
+	/** Capas sendo feitas na thread de clipes, e quem as pediu (recebe quando ficarem prontas). */
+	private final Map<Long, java.util.Set<UUID>> clipPostersPending = new HashMap<>();
+
+	/**
+	 * A "foto inteira" de um clipe (1.8, achado da Kuvshinka: a capa no scroll.in ficava borrada): o primeiro quadro, normalizado como uma
+	 * foto (até 640 px, JPEG baseline). Feita na thread de clipes uma vez e guardada na memória, e mandada a quem esperou; com a thread
+	 * cheia, "tente de novo" (o celular mostra a miniatura enquanto isso). Se o clipe não tiver um quadro legível, vai a miniatura, como
+	 * antes da 1.8.
+	 */
+	private void sendClipPoster(PhonePlayer player, PhotoStore.Photo clip) {
+		byte[] poster = clipPosters.get(clip.id);
+		if (poster == null) {
+			java.util.Set<UUID> waiting = clipPostersPending.get(clip.id);
+			if (waiting != null) {
+				waiting.add(player.getUUID());
+				return;
+			}
+			waiting = new java.util.LinkedHashSet<>();
+			waiting.add(player.getUUID());
+			clipPostersPending.put(clip.id, waiting);
+			try {
+				clipWorker.execute(() -> {
+					byte[] made;
+					try {
+						made = PhotoCodec.normalize(HpClip.frame(clips.read(clip, false), 0), PhotoCodec.FORMAT_JPEG).full();
+					} catch (Exception e) {
+						HandyPhoneCore.LOGGER.debug("Couldn't make the cover of clip {}", clip.id, e);
+						made = null;
+					}
+					byte[] result = made;
+					runOnServer(() -> posterReady(clip, result));
+				});
+			} catch (RejectedExecutionException e) {
+				clipPostersPending.remove(clip.id);
+				send(player, new PhonePayloads.PhotoUnavailable(clip.id, false, true));
+			}
+			return;
+		}
+		if (!downloadBuckets.computeIfAbsent(player.getUUID(), k -> new Bucket()).take(poster.length)) {
+			send(player, new PhonePayloads.PhotoUnavailable(clip.id, false, true));
+			return;
+		}
+		int count = (poster.length + PhonePayloads.MAX_CHUNK - 1) / PhonePayloads.MAX_CHUNK;
+		for (int i = 0; i < count; i++) {
+			int from = i * PhonePayloads.MAX_CHUNK, to = Math.min(poster.length, from + PhonePayloads.MAX_CHUNK);
+			send(player, new PhonePayloads.PhotoData(clip.id, false, i, count, java.util.Arrays.copyOfRange(poster, from, to)));
+		}
+	}
+
+	/** A capa ficou pronta (thread do servidor): guarda e manda a quem pediu e ainda pode ver o clipe. */
+	private void posterReady(PhotoStore.Photo clip, byte[] made) {
+		java.util.Set<UUID> waiting = clipPostersPending.remove(clip.id);
+		byte[] poster = made;
+		if (poster == null) {
+			try {
+				poster = clips.read(clip, true);
+			} catch (IOException e) {
+				HandyPhoneCore.LOGGER.warn("Couldn't read clip {}", clip.id, e);
+			}
+		}
+		if (poster == null || media(clip.id) != clip) {
+			for (UUID who : waiting == null ? java.util.Set.<UUID>of() : waiting) {
+				PhonePlayer p = online(who);
+				if (p != null) {
+					send(p, new PhonePayloads.PhotoUnavailable(clip.id, false, false));
+				}
+			}
+			return;
+		}
+		clipPosters.put(clip.id, poster);
+		for (UUID who : waiting == null ? java.util.Set.<UUID>of() : waiting) {
+			PhonePlayer p = online(who);
+			if (p != null && canView(who, clip)) {
+				sendClipPoster(p, clip);
+			}
+		}
+	}
+
+	/** Só para os testes: a capa do clipe já feita (null enquanto não). */
+	public static byte[] clipPosterFor(long id) {
+		PhoneService service = instance;
+		return service == null ? null : service.clipPosters.get(id);
 	}
 
 	private void onPhotoDelete(PhonePlayer player, PhonePayloads.PhotoDelete packet) {
@@ -2994,6 +3140,7 @@ public final class PhoneService {
 	private void deleteFromGallery(PhotoStore.Photo photo, boolean writeIndex) {
 		// A publicação no scroll.in sai antes (nunca aponta para foto oculta).
 		feed.photoRemoved(photo.id);
+		clipPosters.remove(photo.id);
 		Map<Long, Integer> refs = photoRefs.get(photo.id);
 		if (refs != null && !refs.isEmpty()) {
 			storeOf(photo).hide(photo, writeIndex);
@@ -4292,6 +4439,121 @@ public final class PhoneService {
 		service.accountsDirty = true;
 		service.calls.onMuteChanged(target);
 		return new AdminResult(true, new Msg(was ? "handyphone.command.unmute.done" : "handyphone.command.unmute.not_muted"));
+	}
+
+	/**
+	 * Troca o número de um jogador (1.8, pedido da Kuvshinka): {@code requested} = os dígitos do número novo (3 a 9, sem zero na frente,
+	 * livre e nunca aposentado de outra pessoa) ou "random" (sorteia como na criação da conta). As conversas, mensagens e bloqueios são da
+	 * conta e continuam; o que guarda o número em texto troca o antigo pelo novo: as agendas dos outros (com o nome que deram), os
+	 * históricos de chamadas e as mensagens de sistema gravadas. O número antigo fica aposentado. Quem está no jogo recebe tudo de novo.
+	 */
+	public static AdminResult adminNumber(UUID target, String requested) {
+		PhoneService service = instance;
+		if (service == null) {
+			return OFF;
+		}
+		if (service.locked) {
+			return LOCKED;
+		}
+		Account account = service.data.accounts.get(target);
+		if (account == null) {
+			return NO_ACCOUNT;
+		}
+		String old = account.number;
+		String number;
+		if ("random".equalsIgnoreCase(requested)) {
+			number = service.newNumber();
+		} else {
+			number = requested;
+			if (!validNumber(number)) {
+				return new AdminResult(false, new Msg("handyphone.command.number.invalid"));
+			}
+			if (number.equals(old)) {
+				return new AdminResult(false, new Msg("handyphone.command.number.same", formatNumber(number)));
+			}
+			UUID retiredFrom = service.data.retiredNumbers.get(number);
+			if (service.byNumber.containsKey(number) || retiredFrom != null && !retiredFrom.equals(target)) {
+				return new AdminResult(false, new Msg("handyphone.command.number.taken", formatNumber(number)));
+			}
+		}
+		service.changeNumber(target, account, old, number);
+		HandyPhoneCore.LOGGER.info("HandyPhone: number of {} changed from {} to {} by an admin", target, old, number);
+		return new AdminResult(true, new Msg("handyphone.command.number.done", formatNumber(old), formatNumber(number)));
+	}
+
+	/** 3 a 9 dígitos (o campo de discar do celular, também o da 1.7, aceita até 9), sem zero na frente. */
+	static boolean validNumber(String number) {
+		if (number == null || number.length() < 3 || number.length() > 9 || number.charAt(0) == '0') {
+			return false;
+		}
+		for (int i = 0; i < number.length(); i++) {
+			char c = number.charAt(i);
+			if (c < '0' || c > '9') {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private void changeNumber(UUID target, Account account, String old, String number) {
+		byNumber.remove(old);
+		data.retiredNumbers.remove(number);
+		if (!old.isEmpty()) {
+			data.retiredNumbers.put(old, target);
+		}
+		account.number = number;
+		byNumber.put(number, target);
+		for (Account other : data.accounts.values()) {
+			if (other.contacts.containsKey(old)) {
+				Map<String, String> renamed = new LinkedHashMap<>();
+				for (Map.Entry<String, String> e : other.contacts.entrySet()) {
+					renamed.put(e.getKey().equals(old) ? number : e.getKey(), e.getValue());
+				}
+				other.contacts = renamed;
+			}
+			for (CallRecord call : other.calls) {
+				if (old.equals(call.number)) {
+					call.number = number;
+				}
+			}
+		}
+		for (Conversation conversation : conversations.values()) {
+			boolean changed = false;
+			for (StoredMessage m : conversation.messages) {
+				if (m.system && m.text != null) {
+					String text = renumberSystemText(m.text, old, number);
+					if (!text.equals(m.text)) {
+						m.text = text;
+						changed = true;
+					}
+				}
+			}
+			if (changed) {
+				dirtyConversations.add(conversation.id);
+			}
+		}
+		accountsDirty = true;
+		avatars.numberChanged(old);
+		for (PhonePlayer p : onlinePlayers()) {
+			sync(p);
+			sendBlocked(p);
+			sendCallLog(p);
+			sendInvites(p.getUUID());
+		}
+	}
+
+	/** O número antigo trocado pelo novo num texto de sistema gravado ({@code saiu:}, {@code entrou:}, {@code nome:}, {@code chamada:inicio|perdida:}). */
+	static String renumberSystemText(String text, String old, String number) {
+		for (String prefix : new String[] {PhonePayloads.SYSTEM_LEFT, PhonePayloads.SYSTEM_JOINED, PhonePayloads.SYSTEM_CALL + "inicio:",
+			PhonePayloads.SYSTEM_CALL + "perdida:"}) {
+			if (text.equals(prefix + old)) {
+				return prefix + number;
+			}
+		}
+		if (text.startsWith(PhonePayloads.SYSTEM_RENAMED + old + ":")) {
+			return PhonePayloads.SYSTEM_RENAMED + number + text.substring(PhonePayloads.SYSTEM_RENAMED.length() + old.length());
+		}
+		return text;
 	}
 
 	/** Um resumo do que a conta tem (para o administrador decidir). */

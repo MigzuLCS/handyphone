@@ -285,7 +285,9 @@ public final class PhoneDisplay {
 			videoH = h;
 			Minecraft.getInstance().getTextureManager().register(VIDEO_TEXTURE, video);
 		}
+		long t0 = System.nanoTime();
 		upload(video, px);
+		PhoneStats.videoUploadNanos += System.nanoTime() - t0;
 		videoClip = clip;
 		PhoneStats.videoUploads++;
 		synchronized (frameLock) {

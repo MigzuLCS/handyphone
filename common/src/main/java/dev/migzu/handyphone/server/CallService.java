@@ -132,6 +132,36 @@ public final class CallService {
 		}
 	}
 
+	/** Entrega um pacote a uma conta (ou ao participante falso dos testes); a videochamada usa o mesmo caminho. */
+	void deliverTo(UUID who, PhonePayloads.Payload payload) {
+		deliver(who, payload);
+	}
+
+	/** O id da ligação atendida em que a conta está na chamada agora, ou 0 (tocando, chamando ou fora não contam). */
+	long activeCallOf(UUID who) {
+		Call call = byPlayer.get(who);
+		if (call == null || !call.active || !calls.containsKey(call.id)) {
+			return 0;
+		}
+		Participant p = call.parts.get(who);
+		return p != null && p.status == Status.IN_CALL ? call.id : 0;
+	}
+
+	/** Quem está na chamada atendida {@code id} agora (vazio se ela acabou ou ainda não foi atendida). */
+	List<UUID> activeMembers(long id) {
+		Call call = calls.get(id);
+		if (call == null || !call.active) {
+			return List.of();
+		}
+		List<UUID> members = new ArrayList<>();
+		for (Map.Entry<UUID, Participant> entry : call.parts.entrySet()) {
+			if (entry.getValue().status == Status.IN_CALL && byPlayer.get(entry.getKey()) == call) {
+				members.add(entry.getKey());
+			}
+		}
+		return members;
+	}
+
 	private void notice(UUID who, String key, String... args) {
 		deliver(who, new PhonePayloads.Notice(key, args));
 	}
@@ -581,6 +611,7 @@ public final class CallService {
 		byPlayer.clear();
 		byConversation.clear();
 		VoiceStatus.publish(VoiceRouting.Snapshot.EMPTY);
+		owner.videoService().shutdown();
 	}
 
 	// ------------------------------------------------------------------ cálculo do estado
@@ -824,6 +855,8 @@ public final class CallService {
 		}
 		VoiceStatus.publish(listeners.isEmpty() ? VoiceRouting.Snapshot.EMPTY
 			: new VoiceRouting.Snapshot(++snapshotVersion, Map.copyOf(listeners), Map.copyOf(where), PhoneService.config().crossDimensionCalls));
+		// A videochamada segue as ligações por aqui: toda mudança passa por este ponto (e a cada 4 ticks com ligação).
+		owner.videoService().reconcile();
 	}
 
 	/** O retrato de voz publicado agora (testes). */
@@ -963,6 +996,7 @@ public final class CallService {
 
 	private void sendInfo(PhonePlayer player) {
 		PhoneService.send(player, new PhonePayloads.CallInfo(available(), PhoneService.config().crossDimensionCalls));
+		PhoneService.send(player, owner.videoService().info());
 	}
 
 	/** A dimensão de alguém mudou: com a voz presa à dimensão, o retrato não pode esperar o próximo ciclo. */

@@ -56,6 +56,7 @@ public abstract class CameraSelfieMixin {
 		detached = true;
 		setRotation(yRot + 180f, -xRot + SELFIE_TILT);
 		move(0f, SELFIE_UP * scale, SELFIE_SIDE * side * scale);
-		move(-getMaxZoom(SELFIE_DISTANCE * scale), 0f, 0f);
+		float distance = PhoneLens.callSelfie() ? PhoneLens.CALL_SELFIE_DISTANCE : SELFIE_DISTANCE;
+		move(-getMaxZoom(distance * scale), 0f, 0f);
 	}
 }

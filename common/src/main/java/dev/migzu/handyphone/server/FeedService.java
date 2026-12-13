@@ -436,6 +436,25 @@ final class FeedService {
 		while (data.posts.size() > config().feedMaxPosts) {
 			removePost(data.posts.get(0), false);
 		}
+		if (byId.containsKey(post.id)) {
+			announce(post);
+		}
+	}
+
+	/**
+	 * Publicação nova (1.8, achado da Kuvshinka): vai na hora a quem está online e pode vê-la, para aparecer no topo do feed sem reabrir o
+	 * app. Um pacote por jogador e por publicação (no máximo {@code feedPostsPerDay} por autor). O celular da 1.7 só troca publicações que
+	 * já tem, então ignora; quem publicou já pede a primeira página de novo.
+	 */
+	private void announce(Post post) {
+		for (PhonePlayer p : service.onlinePlayers()) {
+			UUID viewer = p.getUUID();
+			if (viewer.equals(post.owner) || !visibleTo(viewer, post)) {
+				continue;
+			}
+			service.sendClipMeta(p, List.of(post.photo));
+			PhoneService.send(p, new PhonePayloads.FeedPost(entry(viewer, post)));
+		}
 	}
 
 	void onLike(PhonePlayer player, PhonePayloads.FeedLike packet) {

@@ -481,6 +481,34 @@ public final class MusicAudioOut implements MusicOut {
 		}
 	}
 
+	/** O canal é o da nossa música pausada pelo jogador (thread de som): o "despausar tudo" do jogo não o toca. */
+	public static boolean keepPaused(Channel channel) {
+		Song song = INSTANCE.current;
+		return !debugNoKeepPaused && song != null && song.paused && !song.stopped && song.channel == channel;
+	}
+
+	/** Só para os testes: desliga a proteção acima (prova que sem ela a música pausada vaza ao fechar uma tela). */
+	public static volatile boolean debugNoKeepPaused;
+
+	/** Só para os testes: o canal da música começou a tocar. */
+	public static boolean debugStarted() {
+		Song song = INSTANCE.current;
+		return song != null && song.startNanos != 0 && song.handle != null;
+	}
+
+	/** Só para os testes: pergunta ao canal (pela fila da thread de som, depois do que já está nela) se ele está tocando agora. */
+	public static CompletableFuture<Boolean> debugChannelPlaying() {
+		CompletableFuture<Boolean> out = new CompletableFuture<>();
+		Song song = INSTANCE.current;
+		ChannelAccess.ChannelHandle h = song == null ? null : song.handle;
+		if (h == null) {
+			out.complete(false);
+		} else {
+			h.execute(ch -> out.complete(ch.playing()));
+		}
+		return out;
+	}
+
 	/** Um canal começou a tocar: começa a contar a posição (e pausa já, se o jogador pausou antes de o som carregar). */
 	public static void onChannelPlay(Channel channel) {
 		Song song = INSTANCE.current;

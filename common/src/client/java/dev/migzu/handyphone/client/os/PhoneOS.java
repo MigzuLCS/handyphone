@@ -79,7 +79,7 @@ public final class PhoneOS {
 	);
 
 	/** Todos os apps disponíveis (em todas as páginas da tela inicial). */
-	private List<App> allApps = visibleApps(false, false);
+	private List<App> allApps = visibleApps(false, false, true);
 	/** A página da tela inicial à vista. */
 	int homePage;
 	/** Os apps à vista na tela inicial: os da página atual + o dock (o índice de {@link #openApp} é nesta lista). */
@@ -170,8 +170,9 @@ public final class PhoneOS {
 		return true;
 	}
 
-	private static List<App> visibleApps(boolean feed, boolean weather) {
-		return ALL_APPS.stream().filter(a -> (feed || !a.id().equals("feed")) && (weather || !a.id().equals("weather"))).toList();
+	private static List<App> visibleApps(boolean feed, boolean weather, boolean map) {
+		return ALL_APPS.stream().filter(a -> (feed || !a.id().equals("feed")) && (weather || !a.id().equals("weather"))
+			&& (map || !a.id().equals("map"))).toList();
 	}
 
 	private final MessagesApp messages = new MessagesApp();
@@ -517,11 +518,19 @@ public final class PhoneOS {
 		playSound(awake ? PhoneSound.SCREEN_ON : PhoneSound.SCREEN_OFF);
 		if (!awake) {
 			releasePointer();
+			if (welcomeOpen && welcome.showingNews()) {
+				// As Novidades não esperam a próxima puxada: guardou, acabou (nunca aparecem duas vezes).
+				welcomeOpen = false;
+			}
 		} else if (content() != null) {
 			content().resumed(this);
 		}
-		if (awake && welcomeEnabled && !settings.welcomeDone() && !welcomeOpen) {
-			showWelcome();
+		if (awake && welcomeEnabled && !welcomeOpen) {
+			if (!settings.welcomeDone()) {
+				showWelcome();
+			} else if (!NEWS_VERSION.equals(settings.newsSeen())) {
+				showNews();
+			}
 		}
 		dirty = true;
 	}
@@ -537,10 +546,24 @@ public final class PhoneOS {
 		return welcomeOpen;
 	}
 
-	/** Abre o assistente do começo (primeira puxada, ou Ajustes > Rever introdução). */
+	/** Abre o assistente do começo (primeira puxada, ou Ajustes > Rever introdução). Quem começa pelo assistente não vê as Novidades. */
 	void showWelcome() {
 		welcome.reset();
 		welcomeOpen = true;
+		changeSettings(s -> s.setNewsSeen(NEWS_VERSION));
+		releasePointer();
+		dirty = true;
+	}
+
+	/** A versão das Novidades de agora: aparecem uma vez para quem atualizou (marcadas já ao aparecer: fechar no meio não as repete). */
+	public static final String NEWS_VERSION = "1.8";
+
+	/** Abre as Novidades (sozinho, uma vez; ou pelo app Sobre, quantas vezes o jogador quiser). */
+	void showNews() {
+		welcome.reset();
+		welcome.startNews(this);
+		welcomeOpen = true;
+		changeSettings(s -> s.setNewsSeen(NEWS_VERSION));
 		releasePointer();
 		dirty = true;
 	}
@@ -549,7 +572,9 @@ public final class PhoneOS {
 	void finishWelcome() {
 		shortcutKeys().cancelCapture();
 		welcomeOpen = false;
-		changeSettings(s -> s.setWelcomeDone(true));
+		if (!welcome.showingNews()) {
+			changeSettings(s -> s.setWelcomeDone(true));
+		}
 		playSound(PhoneSound.APP_CLOSE);
 		dirty = true;
 	}
@@ -670,6 +695,9 @@ public final class PhoneOS {
 
 	/** Abre um app direto, sem a animação de abertura (usado para ir de um app a outro). */
 	void launch(String appId) {
+		if ("music".equals(appId)) {
+			sideCardDismissed = null; // abrir a Música traz o cartão fechado de volta
+		}
 		int page = pageOf(appId);
 		if (page >= 0 && page != homePage) {
 			homePage = page;
@@ -1074,6 +1102,7 @@ public final class PhoneOS {
 		settings.setWallpaper(s.wallpaper());
 		settings.setSeasonal(s.seasonal());
 		settings.setWelcomeDone(s.welcomeDone());
+		settings.setNewsSeen(s.newsSeen());
 		settings.setHudIcons(s.hudIcons());
 		for (int type = 0; type < 4; type++) {
 			settings.setHudShows(type, s.hudShows(type));
@@ -1087,6 +1116,7 @@ public final class PhoneOS {
 		settings.setLocalPhotosMb(s.localPhotosMb());
 		settings.setCameraGrid(s.cameraGrid());
 		settings.setCameraTimer(s.cameraTimer());
+		settings.setCallCameraMode(s.callCameraMode());
 		settings.setVoicePublic(s.voicePublic());
 		settings.setVoiceSpeed(s.voiceSpeed());
 		settings.setSoundMode(s.soundMode());
@@ -1095,6 +1125,7 @@ public final class PhoneOS {
 		settings.setContactTones(s.contactTones());
 		settings.setMediaVolume(s.mediaVolume());
 		settings.setMusicShuffle(s.musicShuffle());
+		settings.setSideCard(s.sideCard());
 		settings.setMusicRepeat(s.musicRepeat());
 		music.setShuffle(s.musicShuffle());
 		music.setRepeat(s.musicRepeat());
@@ -1250,6 +1281,10 @@ public final class PhoneOS {
 	public void step(double dt) {
 		time += dt;
 		stepScroll(dt);
+		if (callVideoMode() && callVideo.atlas() != callAtlasDrawn && (callAtlasDrawn == null || !callVideoOnGlassUsed)) {
+			// Videochamada: o primeiro atlas (o furo precisa ser aberto) e, com o vídeo na imagem, cada atlas novo.
+			dirty = true;
+		}
 		unlock.step(dt);
 		appOpen.step(dt);
 		homeBarPress.step(dt);
@@ -1283,6 +1318,10 @@ public final class PhoneOS {
 			}
 		}
 		if (time - flashAt < SHOT_ANIMATION + 0.05) {
+			dirty = true;
+		}
+		if (time - callModeShownAt < CALL_MODE_LABEL_SECONDS + 0.05) {
+			// O nome do modo da câmera da chamada, sumindo no fim.
 			dirty = true;
 		}
 		publishBadges();
@@ -1429,6 +1468,13 @@ public final class PhoneOS {
 		publishHud();
 		data.callInfoReceived = false;
 		data.callsAvailable = false;
+		data.videoAvailable = false;
+		data.video = PhoneData.Video.NONE;
+		callCamera = CALL_CAMERA_OFF;
+		callRealSelfie = false;
+		callVideo.clear();
+		videoSentCall = 0;
+		videoSentState = -1;
 		data.call.clear();
 		data.callLog.clear();
 		publishCall();
@@ -1452,9 +1498,49 @@ public final class PhoneOS {
 		// Os ids de foto são de cada servidor: as informações de um não podem aparecer em outro.
 		data.photoInfo.clear();
 		infoAsked.clear();
+		data.mapAppOff = false;
+		data.mapNoCoords = false;
+		syncCoordsHidden();
 		clearFeed();
 		clearWeather();
 		dirty = true;
+	}
+
+	// ------------------------------------------------------------------ Mapa sem coordenadas (1.8, issue #7)
+
+	/** A gamerule {@code reducedDebugInfo} do mundo em que o jogador está (o carregador manda a cada tick). */
+	private boolean gameHidesCoords;
+
+	/** O que o dono do servidor permite no app Mapa (pacote {@code MapAccess}). Servidor 1.7 não manda: tudo fica ligado. */
+	public void applyMapAccess(int flags) {
+		boolean off = (flags & PhonePayloads.MAP_APP_OFF) != 0;
+		data.mapNoCoords = (flags & PhonePayloads.MAP_NO_COORDS) != 0;
+		if (off != data.mapAppOff) {
+			data.mapAppOff = off;
+			updateApps();
+		}
+		syncCoordsHidden();
+	}
+
+	/** A gamerule {@code reducedDebugInfo} (lida do jogo pelo carregador, a cada tick; só muda algo quando muda). */
+	public void setGameHidesCoords(boolean hidden) {
+		if (hidden != gameHidesCoords) {
+			gameHidesCoords = hidden;
+			syncCoordsHidden();
+		}
+	}
+
+	/** As coordenadas estão escondidas (servidor ou gamerule)? */
+	public boolean coordsHidden() {
+		return data.mapNoCoords || gameHidesCoords;
+	}
+
+	private void syncCoordsHidden() {
+		boolean hidden = coordsHidden();
+		if (hidden != Geo.coordsHidden) {
+			Geo.coordsHidden = hidden;
+			dirty = true;
+		}
 	}
 
 	/**
@@ -2900,7 +2986,17 @@ public final class PhoneOS {
 	 * @return true se abriu o furo (o chamador não desenha o quadro)
 	 */
 	boolean videoHole(Graphics2D g, ClipPlayer player, BufferedImage frame, float x, float y, float w, float h, float arc) {
-		if (!videoOnGlass || frame == null || videoSurface != null) {
+		return videoHole(g, player.id, player::frame, frame, x, y, w, h, arc);
+	}
+
+	/** O mesmo furo, para qualquer fonte de quadros (a videochamada usa o atlas; {@code id} nunca é o de um clipe). */
+	boolean videoHole(Graphics2D g, long id, java.util.function.Supplier<BufferedImage> frames, BufferedImage frame, float x, float y, float w, float h, float arc) {
+		return frame != null && videoHole(g, id, frames, frame.getWidth(), frame.getHeight(), x, y, w, h, arc);
+	}
+
+	/** O mesmo furo, com só o tamanho do quadro (a videochamada abre o furo antes do primeiro atlas: até ele chegar, o vidro sai preto). */
+	boolean videoHole(Graphics2D g, long id, java.util.function.Supplier<BufferedImage> frames, int frameW, int frameH, float x, float y, float w, float h, float arc) {
+		if (!videoOnGlass || frameW <= 0 || frameH <= 0 || videoSurface != null) {
 			return false;
 		}
 		java.awt.geom.AffineTransform t = g.getTransform();
@@ -2914,12 +3010,12 @@ public final class PhoneOS {
 		g.setComposite(AlphaComposite.Clear);
 		g.fill(new RoundRectangle2D.Float(x, y, w, h, arc, arc));
 		g.setComposite(old);
-		float iw = frame.getWidth(), ih = frame.getHeight();
+		float iw = frameW, ih = frameH;
 		float scale = Math.max(w / iw, h / ih);
 		float sw = w / scale / iw, sh = h / scale / ih;
 		float u0 = (1 - sw) / 2f, v0 = (1 - sh) / 2f;
 		float fx = x + (float) (t.getTranslateX() / renderScale), fy = y + (float) (t.getTranslateY() / renderScale);
-		videoSurface = new VideoSurface(player.id, fx, fy, w, h, u0, v0, u0 + sw, v0 + sh, player::frame);
+		videoSurface = new VideoSurface(id, fx, fy, w, h, u0, v0, u0 + sw, v0 + sh, frames);
 		return true;
 	}
 
@@ -4121,6 +4217,12 @@ public final class PhoneOS {
 	/** Tamanho do cartão em pontos da face, e a margem transparente em volta dele na imagem (a sombra). */
 	public static final int SIDE_CARD_W = 140, SIDE_CARD_H = 70, SIDE_CARD_MARGIN = 5;
 	private static final float SIDE_PLAY_X = 20f, SIDE_NEXT_X = 43f, SIDE_BUTTON_Y = 55f, SIDE_BUTTON_R = 11f;
+	/** O "×" de fechar (1.8), no canto de cima à direita, e o raio do toque. */
+	private static final float SIDE_CLOSE_X = SIDE_CARD_W - 10f, SIDE_CLOSE_Y = 10f, SIDE_CLOSE_R = 9f;
+	/**
+	 * Faixa cujo cartão foi fechado no "×" (1.8): o cartão some até tocar outra faixa ou até abrir o app Música. Null = nada fechado.
+	 */
+	private String sideCardDismissed;
 
 	/**
 	 * Assinatura do que o cartão mostra: 0 = sem cartão (nada tocando nem pausado); outro valor muda quando a imagem precisa ser refeita
@@ -4128,8 +4230,14 @@ public final class PhoneOS {
 	 */
 	public long sideCardStamp() {
 		MusicTrack t = music.current();
-		if (t == null) {
+		if (t == null || !settings.sideCard()) {
 			return 0;
+		}
+		if (sideCardDismissed != null) {
+			if (sideCardDismissed.equals(t.id())) {
+				return 0;
+			}
+			sideCardDismissed = null; // outra faixa: o cartão volta
 		}
 		long h = t.id().hashCode();
 		h = h * 31 + (music.playing() ? 1 : 2);
@@ -4145,7 +4253,7 @@ public final class PhoneOS {
 	 */
 	public void renderSideCard(Graphics2D g) {
 		MusicTrack t = music.current();
-		if (t == null) {
+		if (t == null || sideCardStamp() == 0) {
 			return;
 		}
 		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -4171,7 +4279,14 @@ public final class PhoneOS {
 		float tx = 49, tw = w - tx - 9;
 		g.setColor(Color.WHITE);
 		g.setFont(Ui.font(Font.BOLD, 8.6f));
-		Ui.text(g, AppContent.fit(g, t.title(), tw), tx, 22f);
+		Ui.text(g, AppContent.fit(g, t.title(), tw - 9), tx, 22f);
+		// Fechar (1.8): um "×" discreto no canto.
+		g.setColor(new Color(255, 255, 255, 30));
+		g.fill(new java.awt.geom.Ellipse2D.Float(SIDE_CLOSE_X - 5.5f, SIDE_CLOSE_Y - 5.5f, 11, 11));
+		g.setColor(new Color(0xC9CAD3));
+		g.setStroke(new java.awt.BasicStroke(1.1f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+		g.draw(new java.awt.geom.Line2D.Float(SIDE_CLOSE_X - 2.3f, SIDE_CLOSE_Y - 2.3f, SIDE_CLOSE_X + 2.3f, SIDE_CLOSE_Y + 2.3f));
+		g.draw(new java.awt.geom.Line2D.Float(SIDE_CLOSE_X + 2.3f, SIDE_CLOSE_Y - 2.3f, SIDE_CLOSE_X - 2.3f, SIDE_CLOSE_Y + 2.3f));
 		g.setColor(new Color(0xB8B9C4));
 		g.setFont(Ui.font(Font.PLAIN, 7f));
 		Ui.text(g, AppContent.fit(g, t.artist().isEmpty() ? Lang.t("handyphone.music.now_playing") : t.artist(), tw), tx, 33.5f);
@@ -4206,10 +4321,14 @@ public final class PhoneOS {
 	 * o app Música na página "tocando agora". Falso se não há cartão ou o ponto cai fora dele.
 	 */
 	public boolean sideCardTap(float x, float y) {
-		if (music.current() == null || x < 0 || y < 0 || x > SIDE_CARD_W || y > SIDE_CARD_H) {
+		if (sideCardStamp() == 0 || x < 0 || y < 0 || x > SIDE_CARD_W || y > SIDE_CARD_H) {
 			return false;
 		}
-		if (Math.hypot(x - SIDE_PLAY_X, y - SIDE_BUTTON_Y) <= SIDE_BUTTON_R) {
+		if (Math.hypot(x - SIDE_CLOSE_X, y - SIDE_CLOSE_Y) <= SIDE_CLOSE_R) {
+			// Fechar: some até a próxima faixa ou até abrir a Música (a música continua tocando).
+			sideCardDismissed = music.current().id();
+			playSound(PhoneSound.BUTTON);
+		} else if (Math.hypot(x - SIDE_PLAY_X, y - SIDE_BUTTON_Y) <= SIDE_BUTTON_R) {
 			music.toggle();
 			playSound(PhoneSound.BUTTON);
 		} else if (Math.hypot(x - SIDE_NEXT_X, y - SIDE_BUTTON_Y) <= SIDE_BUTTON_R) {
@@ -4232,7 +4351,7 @@ public final class PhoneOS {
 
 	/** Onde ficam os botões do cartão, em pontos dele: {tocar x, tocar y, próxima x, próxima y} (para a cola e os testes). */
 	public static float[] sideCardButtons() {
-		return new float[] {SIDE_PLAY_X, SIDE_BUTTON_Y, SIDE_NEXT_X, SIDE_BUTTON_Y};
+		return new float[] {SIDE_PLAY_X, SIDE_BUTTON_Y, SIDE_NEXT_X, SIDE_BUTTON_Y, SIDE_CLOSE_X, SIDE_CLOSE_Y};
 	}
 
 	/** Tecla de volume da lateral: {@code dir} +1 ou -1 anda 10 no volume geral das mídias (em degraus de 10); devolve o novo volume. */
@@ -5109,7 +5228,7 @@ public final class PhoneOS {
 
 	/** Troca os apps à vista (o scroll.in some e aparece); o app aberto continua aberto, ou fecha se sumiu. */
 	private void updateApps() {
-		List<App> next = visibleApps(data.feedAvailable, (data.weatherFlags & PhonePayloads.WEATHER_AVAILABLE) != 0);
+		List<App> next = visibleApps(data.feedAvailable, (data.weatherFlags & PhonePayloads.WEATHER_AVAILABLE) != 0, !data.mapAppOff);
 		if (next.equals(allApps)) {
 			return;
 		}
@@ -5204,10 +5323,17 @@ public final class PhoneOS {
 		dirty = true;
 	}
 
-	/** Uma publicação mudou (curtida, comentário, legenda): troca onde estiver. */
+	/**
+	 * Uma publicação mudou (curtida, comentário, legenda): troca onde estiver. Uma que o celular não tem e é mais nova que todas da
+	 * lista é uma publicação nova (1.8: o servidor a manda na hora): entra no topo do feed e do perfil do autor, se aberto.
+	 */
 	public void applyFeedPost(PhoneData.FeedPost post) {
-		data.feed.replace(post);
-		data.profile.replace(post);
+		if (!data.feed.replace(post)) {
+			data.feed.addNewest(post);
+		}
+		if (!data.profile.replace(post) && post.author().equals(data.profile.author)) {
+			data.profile.addNewest(post);
+		}
 		dirty = true;
 	}
 
@@ -5268,6 +5394,235 @@ public final class PhoneOS {
 		data.callsAvailable = available;
 		data.callsCrossDimension = crossDimension;
 		dirty = true;
+	}
+
+	// ------------------------------------------------------------------ videochamada (1.8)
+
+	/**
+	 * Câmera que o jogador escolheu na chamada: desligada, frente ou trás (a visão dele). Volta a desligada a cada chamada. A frente é o
+	 * boneco do jogador sobre a vista de trás borrada (a vista do jogo não muda); com {@link #callRealSelfie} a vista vira para o rosto,
+	 * como na selfie do app Câmera, também com o celular na mão, andando (decisões do Migzu, 2026-12-12 e 2026-12-13). O botão de virar
+	 * gira entre traseira, boneco e selfie real; ligar a câmera começa no modo da última chamada ({@link PhoneSettings#callCameraMode}).
+	 */
+	public static final int CALL_CAMERA_OFF = 0, CALL_CAMERA_FRONT = 1, CALL_CAMERA_BACK = 2;
+	int callCamera = CALL_CAMERA_OFF;
+	/** Câmera da frente com a selfie de verdade (vista solta) em vez do boneco. Só vale com a tela da chamada à vista ({@link #callSelfie}). */
+	boolean callRealSelfie;
+	/** Quando ({@link #time}) o modo da câmera foi trocado: o nome do modo aparece por {@link #CALL_MODE_LABEL_SECONDS} sobre o vídeo. */
+	double callModeShownAt = -100;
+	static final double CALL_MODE_LABEL_SECONDS = 1.5;
+	/** Os vídeos da chamada, decodificados e montados numa imagem só. */
+	final CallVideo callVideo = new CallVideo();
+	/** O atlas do último desenho da tela da chamada e se ele saiu pelo vidro (lidos no {@link #step}). */
+	BufferedImage callAtlasDrawn;
+	boolean callVideoOnGlassUsed;
+	/** O último {@code video_camera} mandado (para só mandar quando muda): chamada, estado, assistindo. */
+	private long videoSentCall;
+	private int videoSentState = -1;
+	private boolean videoSentWatching;
+
+	/** O servidor diz se a videochamada existe aqui. */
+	public void applyVideoInfo(boolean available, int maxVideo, int maxKBps) {
+		data.videoAvailable = available;
+		data.videoMax = maxVideo;
+		data.videoMaxKBps = maxKBps;
+		if (!available) {
+			callCamera = CALL_CAMERA_OFF;
+		}
+		dirty = true;
+	}
+
+	/** O servidor mandou o vídeo da chamada do ponto de vista do jogador. */
+	public void applyVideoState(long call, int mine, boolean slotFree, int width, int height, int fps, List<PhoneData.VideoSlot> slots) {
+		data.video = call == 0 ? PhoneData.Video.NONE : new PhoneData.Video(call, mine, slotFree, width, height, fps, List.copyOf(slots));
+		if (call != 0 && call == data.call.id && mine == 0 && !slotFree && callCamera != CALL_CAMERA_OFF) {
+			// Sem vaga: a câmera que o jogador ligou volta a desligada (o servidor já avisou).
+			callCamera = CALL_CAMERA_OFF;
+		}
+		java.util.Set<String> on = new java.util.HashSet<>();
+		for (PhoneData.VideoSlot slot : data.video.slots()) {
+			if (slot.state() == 1) {
+				on.add(slot.number());
+			}
+		}
+		callVideo.retain(on, callCamera != CALL_CAMERA_OFF);
+		dirty = true;
+	}
+
+	/** Um quadro de outra pessoa da chamada; só entra se a câmera dela está ligada, segundo o último estado do servidor. */
+	public void videoFrame(long call, String number, byte[] jpeg) {
+		if (call == 0 || call != data.call.id || data.video.call() != call) {
+			return;
+		}
+		for (PhoneData.VideoSlot slot : data.video.slots()) {
+			if (slot.number().equals(number) && slot.state() == 1) {
+				callVideo.offer(number, jpeg);
+				return;
+			}
+		}
+	}
+
+	/** O próprio quadro (quadrinho), já cortado no tamanho do envio. Pode ser chamado de qualquer thread. */
+	public void offerSelfVideo(BufferedImage frame) {
+		callVideo.offerSelf(frame);
+	}
+
+	/** A tela da chamada mostra vídeo (a própria câmera escolhida, ou a de alguém ligada ou pausada)? */
+	boolean callVideoMode() {
+		return data.call.state == PhoneData.CALL_ACTIVE && data.videoAvailable
+			&& (callCamera != CALL_CAMERA_OFF || data.video.call() == data.call.id && !data.video.slots().isEmpty());
+	}
+
+	/** O botão de câmera da tela da chamada. */
+	void toggleCallCamera() {
+		if (data.call.state != PhoneData.CALL_ACTIVE || !data.videoAvailable) {
+			return;
+		}
+		if (callCamera != CALL_CAMERA_OFF) {
+			callCamera = CALL_CAMERA_OFF;
+			callRealSelfie = false;
+		} else if (data.video.call() == data.call.id && !data.video.slotFree()) {
+			showBanner(Lang.t("handyphone.banner.call"), Lang.t("handyphone.notice.video_full"), -1, "phone");
+			playSound(PhoneSound.ERROR);
+			return;
+		} else {
+			// Começa no modo da última chamada.
+			setCallCameraMode(settings.callCameraMode(), false);
+		}
+		videoTick();
+		dirty = true;
+	}
+
+	/** O botão de virar: traseira -> boneco -> selfie real -> traseira. O modo novo fica lembrado para a próxima chamada. */
+	void flipCallCamera() {
+		if (callCamera != CALL_CAMERA_OFF) {
+			int next = switch (callCameraMode()) {
+				case PhoneSettings.CALL_MODE_BACK -> PhoneSettings.CALL_MODE_DOLL;
+				case PhoneSettings.CALL_MODE_DOLL -> PhoneSettings.CALL_MODE_REAL;
+				default -> PhoneSettings.CALL_MODE_BACK;
+			};
+			setCallCameraMode(next, true);
+		}
+	}
+
+	/** O modo da câmera agora ({@code PhoneSettings.CALL_MODE_*}; com a câmera desligada, o da última chamada). */
+	public int callCameraMode() {
+		if (callCamera == CALL_CAMERA_BACK) {
+			return PhoneSettings.CALL_MODE_BACK;
+		}
+		if (callCamera == CALL_CAMERA_FRONT) {
+			return callRealSelfie ? PhoneSettings.CALL_MODE_REAL : PhoneSettings.CALL_MODE_DOLL;
+		}
+		return settings.callCameraMode();
+	}
+
+	private void setCallCameraMode(int mode, boolean label) {
+		callCamera = mode == PhoneSettings.CALL_MODE_BACK ? CALL_CAMERA_BACK : CALL_CAMERA_FRONT;
+		callRealSelfie = mode == PhoneSettings.CALL_MODE_REAL;
+		changeSettings(st -> st.setCallCameraMode(mode));
+		if (label) {
+			callModeShownAt = time;
+		}
+		dirty = true;
+	}
+
+	/** A câmera que o jogador escolheu ({@code CALL_CAMERA_*}). */
+	public int callCamera() {
+		return callCamera;
+	}
+
+	/** Mostrando a tela da chamada com o celular em uso (é só aí que a câmera manda e o vídeo dos outros chega). */
+	private boolean callVideoWatching() {
+		return data.call.state == PhoneData.CALL_ACTIVE && data.videoAvailable && callScreenVisible();
+	}
+
+	/**
+	 * A câmera manda agora? Escolhida, tela da chamada à vista com o celular em uso e o servidor já com ela ligada. Fora da tela (barra
+	 * verde) ou com o celular guardado, ela fica pausada: a vista volta ao normal e ninguém filma sem o jogador ver o que sai.
+	 */
+	public boolean callVideoSending() {
+		return callCamera != CALL_CAMERA_OFF && callVideoWatching() && data.video.call() == data.call.id && data.video.mine() == 1;
+	}
+
+	/** A vista do jogo vai para a frente do jogador (selfie real) pela videochamada: com o modo escolhido e a tela da chamada à vista (na mão ou expandido). */
+	public boolean callSelfie() {
+		return callCamera == CALL_CAMERA_FRONT && callRealSelfie && callVideoWatching();
+	}
+
+	/** A câmera da frente manda o boneco (o padrão): o quadro é o boneco do jogador sobre a vista de trás borrada. */
+	public boolean callDoll() {
+		return callCamera == CALL_CAMERA_FRONT && !callSelfie();
+	}
+
+	/** A câmera da frente está no modo "selfie real". */
+	public boolean callRealSelfie() {
+		return callCamera == CALL_CAMERA_FRONT && callRealSelfie;
+	}
+
+	/** Tamanho e fps em que a câmera manda agora (do servidor): {largura, altura, fps}. */
+	public int[] callVideoFormat() {
+		PhoneData.Video v = data.video;
+		return new int[] {v.width(), v.height(), v.fps()};
+	}
+
+	/** Teto de KB/s do servidor. */
+	public int callVideoMaxKBps() {
+		return data.videoMaxKBps;
+	}
+
+	/** Id da ligação atendida, ou 0. */
+	public long activeCallId() {
+		return data.call.state == PhoneData.CALL_ACTIVE ? data.call.id : 0;
+	}
+
+	/**
+	 * A cada tick do cliente (também com o celular guardado): diz ao servidor a própria câmera e se a tela da chamada está à vista, só
+	 * quando muda.
+	 */
+	public void videoTick() {
+		long call = data.videoAvailable ? activeCallId() : 0;
+		if (call == 0) {
+			if (callCamera != CALL_CAMERA_OFF || data.video != PhoneData.Video.NONE) {
+				callCamera = CALL_CAMERA_OFF;
+				data.video = PhoneData.Video.NONE;
+				callVideo.clear();
+			}
+			videoSentCall = 0;
+			videoSentState = -1;
+			return;
+		}
+		// Fora da tela da chamada (guardou, saiu dela) a vista volta ao normal sozinha: callSelfie() exige a tela à vista. O modo fica.
+		boolean watching = callVideoWatching();
+		int state = callCamera == CALL_CAMERA_OFF ? 0 : watching ? 1 : 2;
+		if (call != videoSentCall || state != videoSentState || watching != videoSentWatching) {
+			videoSentCall = call;
+			videoSentState = state;
+			videoSentWatching = watching;
+			backend.videoCamera(call, state, watching);
+		}
+	}
+
+	/** Testes: a opção "selfie real" (só vale com a câmera da frente e o celular expandido). */
+	public void setCallRealSelfieForTests(boolean on) {
+		callRealSelfie = on;
+		dirty = true;
+	}
+
+	/** Testes: liga a câmera da chamada (frente ou trás) como o botão. */
+	public void setCallCameraForTests(int camera) {
+		callCamera = camera;
+		videoTick();
+		dirty = true;
+	}
+
+	/** Testes: o vídeo da chamada como o servidor mandou. */
+	public PhoneData.Video callVideoState() {
+		return data.video;
+	}
+
+	/** Testes e medição: o vídeo montado (composições, decodificações). */
+	public CallVideo callVideoForTests() {
+		return callVideo;
 	}
 
 	/**
@@ -5343,9 +5698,32 @@ public final class PhoneOS {
 		expandCall();
 	}
 
+	public void answerCallForTests() {
+		answerCall();
+	}
+
+	public void dismissCallForTests() {
+		dismissCall();
+	}
+
 	/** Centros (em coordenadas da face) dos botões da tela da ligação, para os testes tocarem neles. */
 	public float[] answerButtonCenter() {
 		return CallScreen.buttonCenter(theme.screen(), 1);
+	}
+
+	/** Botões da videochamada para os testes: 0 = câmera, 1 = virar, 2 = microfone, 3 = desligar (sem vídeo, a câmera fica no meio). */
+	/** Testes: o centro de uma área da tela da chamada no último desenho (ou null). */
+	public float[] callAreaCenter(String key) {
+		float[] r = callScreen.focusTargets().get(key);
+		return r == null ? null : new float[] {r[0] + r[2] / 2f, r[1] + r[3] / 2f};
+	}
+
+	public float[] videoButtonCenter(int index) {
+		if (!callVideoMode()) {
+			float[] c = CallScreen.buttonCenter(theme.screen(), 0);
+			return new float[] {c[0], c[1] + 0};
+		}
+		return CallScreen.videoButtonCenter(theme.screen(), index);
 	}
 
 	public float[] muteButtonCenter() {
@@ -5353,6 +5731,9 @@ public final class PhoneOS {
 	}
 
 	public float[] hangupButtonCenter() {
+		if (callVideoMode()) {
+			return CallScreen.videoButtonCenter(theme.screen(), 3);
+		}
 		return CallScreen.buttonCenter(theme.screen(), data.call.state == PhoneData.CALL_ACTIVE ? 1 : 0);
 	}
 

@@ -173,6 +173,42 @@ final class AboutApp extends AppContent {
 		chev.lineTo(chx + 2, chy);
 		chev.lineTo(chx - 2, chy + 4);
 		g.draw(chev);
+
+		// Novidades da 1.8: abre a mesma tela que aparece uma vez depois de atualizar (rever não conta como "de novo").
+		float ny = sy + ROW_H + 2f + 6f;
+		boolean newsDown = hit("news", rx, ny, rw, ROW_H + 2f, PhoneSound.LIST_ITEM, os::showNews);
+		g.setColor(newsDown ? PRESSED : Color.WHITE);
+		g.fill(new RoundRectangle2D.Float(rx, ny, rw, ROW_H + 2f, 10, 10));
+		star(g, rx + 13f, ny + (ROW_H + 2f) / 2f, 5.5f, accent);
+		g.setColor(INK);
+		g.setFont(Ui.font(Font.BOLD, 8.6f));
+		Ui.text(g, fit(g, Lang.t("handyphone.about.news"), rw - 40), rx + 23f, ny + (ROW_H + 2f) / 2f + 3f);
+		g.setColor(new Color(0xA9ABB5));
+		g.setStroke(new BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		float nhy = ny + (ROW_H + 2f) / 2f;
+		GeneralPath chev2 = new GeneralPath();
+		chev2.moveTo(chx - 2, nhy - 4);
+		chev2.lineTo(chx + 2, nhy);
+		chev2.lineTo(chx - 2, nhy + 4);
+		g.draw(chev2);
+	}
+
+	/** Estrela de cinco pontas (a linha das Novidades). */
+	private static void star(Graphics2D g, float cx, float cy, float r, Color color) {
+		GeneralPath p = new GeneralPath();
+		for (int i = 0; i < 10; i++) {
+			double a = -Math.PI / 2 + i * Math.PI / 5;
+			float rr = i % 2 == 0 ? r : r * 0.45f;
+			float px = cx + (float) Math.cos(a) * rr, py = cy + (float) Math.sin(a) * rr;
+			if (i == 0) {
+				p.moveTo(px, py);
+			} else {
+				p.lineTo(px, py);
+			}
+		}
+		p.closePath();
+		g.setColor(color);
+		g.fill(p);
 	}
 
 	/** Cabeçalho da página Apoiadores: seta de voltar (ao Sobre) e o nome. */

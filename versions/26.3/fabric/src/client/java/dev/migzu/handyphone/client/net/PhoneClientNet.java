@@ -161,6 +161,11 @@ public final class PhoneClientNet implements PhoneBackend {
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
 			INSTANCE.tickUploads();
 			INSTANCE.tickLocalMode(mc, os);
+			// Videochamada (1.8): a câmera e o "estou olhando" vão ao servidor só quando mudam (também com o celular guardado).
+			synchronized (os) {
+				os.videoTick();
+			}
+			dev.migzu.handyphone.client.clip.VideoCallCapture.INSTANCE.tick(os);
 		});
 
 		FabricClientNet.receive(PhonePayloads.Sync.TYPE, (packet, ctx) -> {
@@ -258,6 +263,11 @@ public final class PhoneClientNet implements PhoneBackend {
 		FabricClientNet.receive(PhonePayloads.WeatherInfo.TYPE, (packet, ctx) -> {
 			synchronized (os) {
 				os.applyWeather(packet.flags(), packet.precipitation(), packet.clearTime(), packet.rainTime(), packet.thunderTime(), packet.dayTime());
+			}
+		});
+		FabricClientNet.receive(PhonePayloads.MapAccess.TYPE, (packet, ctx) -> {
+			synchronized (os) {
+				os.applyMapAccess(packet.flags());
 			}
 		});
 		FabricClientNet.receive(PhonePayloads.TypingState.TYPE, (packet, ctx) -> {
@@ -450,6 +460,25 @@ public final class PhoneClientNet implements PhoneBackend {
 			}
 			synchronized (os) {
 				os.applyCallLog(entries);
+			}
+		});
+		FabricClientNet.receive(PhonePayloads.VideoInfo.TYPE, (packet, ctx) -> {
+			synchronized (os) {
+				os.applyVideoInfo(packet.available(), packet.maxVideo(), packet.maxKBps());
+			}
+		});
+		FabricClientNet.receive(PhonePayloads.VideoState.TYPE, (packet, ctx) -> {
+			List<PhoneData.VideoSlot> slots = new ArrayList<>();
+			for (PhonePayloads.VideoSlot slot : packet.slots()) {
+				slots.add(new PhoneData.VideoSlot(slot.number(), slot.state()));
+			}
+			synchronized (os) {
+				os.applyVideoState(packet.call(), packet.mine(), packet.slotFree(), packet.width(), packet.height(), packet.fps(), slots);
+			}
+		});
+		FabricClientNet.receive(PhonePayloads.VideoRelay.TYPE, (packet, ctx) -> {
+			synchronized (os) {
+				os.videoFrame(packet.call(), packet.number(), packet.jpeg());
 			}
 		});
 		FabricClientNet.receive(PhonePayloads.CallUpdate.TYPE, (packet, ctx) -> {
@@ -1164,5 +1193,17 @@ public final class PhoneClientNet implements PhoneBackend {
 	@Override
 	public void callMute(long id, boolean on) {
 		send(new PhonePayloads.CallMute(id, on));
+	}
+
+	@Override
+	public void videoCamera(long call, int state, boolean watching) {
+		send(new PhonePayloads.VideoCamera(call, state, watching));
+	}
+
+	/** Um quadro da própria câmera da videochamada (thread do jogo). */
+	public static void sendVideoFrame(long call, int seq, byte[] jpeg) {
+		if (FabricClientNet.canSend(PhonePayloads.VideoFrame.TYPE)) {
+			FabricClientNet.send(new PhonePayloads.VideoFrame(call, seq, jpeg));
+		}
 	}
 }

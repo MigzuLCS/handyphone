@@ -61,7 +61,7 @@ public final class LangFile {
 
 	/** A lista de reserva, quando a pasta não pode ser lida. */
 	public static java.util.List<String> builtInList() {
-		return java.util.List.of(DEFAULT, "pt_br", "es_es", "fr_fr", "de_de", "ru_ru");
+		return java.util.List.of(DEFAULT, "pt_br", "es_es", "fr_fr", "de_de", "ru_ru", "tr_tr");
 	}
 
 	/** Os idiomas da pasta {@code assets/handyphone/lang} ao lado desta classe no classpath (pasta ou jar). */

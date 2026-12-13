@@ -261,7 +261,8 @@ final class PhotoViewer {
 		boolean place = info != null && info.hasPlace();
 		if (place) {
 			rows.add(new String[] {Lang.t("handyphone.photo.info.place"),
-				Lang.t("handyphone.photo.info.place_value", String.valueOf(info.x()), String.valueOf(info.y()), String.valueOf(info.z()))});
+				Geo.coordsHidden() ? Lang.t("handyphone.map.coords_hidden")
+					: Lang.t("handyphone.photo.info.place_value", String.valueOf(info.x()), String.valueOf(info.y()), String.valueOf(info.z()))});
 			rows.add(new String[] {"", Geo.dimensionName(info.dimension())});
 		}
 		float lineH = 13f, pad = 8f;

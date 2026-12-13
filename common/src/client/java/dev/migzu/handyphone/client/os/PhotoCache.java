@@ -17,7 +17,8 @@ import java.util.Set;
  */
 public final class PhotoCache {
 	private static final int MAX_THUMBS = 160;
-	private static final int MAX_FULL = 6;
+	/** Fotos inteiras: os cartões do scroll.in também as usam (1.8), por isso 10 (~12 MB decodificadas no máximo; eram 6). */
+	private static final int MAX_FULL = 10;
 	/** Segundos até um pedido sem resposta ser considerado perdido e repetido. */
 	private static final double REQUEST_TIMEOUT = 12;
 	/** Segundos de espera depois de o servidor pedir calma (limite de downloads). */

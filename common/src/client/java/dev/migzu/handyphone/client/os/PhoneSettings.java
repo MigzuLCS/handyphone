@@ -72,6 +72,8 @@ public final class PhoneSettings {
 	private boolean seasonal = true;
 	/** Assistente de boas-vindas (1.5) terminado ou pulado: não aparece de novo. */
 	private boolean welcomeDone = false;
+	/** A versão das últimas Novidades já mostradas (1.8; vazio = nenhuma). Nunca aparecem duas vezes na mesma instalação. */
+	private String newsSeen = "";
 	/** Bolinhas de notificação ao lado da barra de itens (1.5). Arquivo sem o campo = ligadas. */
 	private boolean hudIcons = true;
 	/** Quais bolinhas aparecem (com a chave geral ligada): mensagens, chamadas perdidas, localização, scroll.in. Sem o campo = todas. */
@@ -124,6 +126,12 @@ public final class PhoneSettings {
 	private boolean cameraGrid = false;
 	private int cameraTimer = 0;
 	/**
+	 * Videochamada (1.8): o modo da câmera da última chamada, com que a próxima começa ao ligar a câmera (decisão do Migzu, 2026-12-13:
+	 * sempre lembrado, sem opção nos Ajustes). {@link #CALL_MODE_DOLL} (padrão), {@link #CALL_MODE_REAL} ou {@link #CALL_MODE_BACK}.
+	 */
+	private int callCameraMode = CALL_MODE_DOLL;
+	public static final int CALL_MODE_BACK = 0, CALL_MODE_DOLL = 1, CALL_MODE_REAL = 2;
+	/**
 	 * Mensagens de voz (1.7): falso (padrão, decisão do Migzu) = enquanto grava, a voz não vai para a proximidade nem para a ligação do
 	 * Simple Voice Chat; verdadeiro = quem está perto (e na ligação) ouve como sempre.
 	 */
@@ -131,6 +139,8 @@ public final class PhoneSettings {
 	// Mídia (1.7): volume geral das mídias do celular (música, clipes, mensagens de voz), aleatório e repetir (0 = não, 1 = a lista, 2 = a música).
 	private int mediaVolume = 70;
 	private boolean musicShuffle = false;
+	/** Cartão "tocando agora" ao lado do aparelho (1.8; arquivo antigo sem o campo = ligado). */
+	private boolean sideCard = true;
 	private int musicRepeat = 0;
 	/** Velocidade das mensagens de voz (1.7), índice em {@link #VOICE_SPEEDS}; lembrada como no WhatsApp. */
 	private int voiceSpeed = 0;
@@ -161,6 +171,7 @@ public final class PhoneSettings {
 		c.wallpaper = wallpaper;
 		c.seasonal = seasonal;
 		c.welcomeDone = welcomeDone;
+		c.newsSeen = newsSeen;
 		c.hudIcons = hudIcons;
 		c.hudMessages = hudMessages;
 		c.hudMissed = hudMissed;
@@ -187,9 +198,11 @@ public final class PhoneSettings {
 		c.localPhotosMb = localPhotosMb;
 		c.cameraGrid = cameraGrid;
 		c.cameraTimer = cameraTimer;
+		c.callCameraMode = callCameraMode;
 		c.voicePublic = voicePublic;
 		c.mediaVolume = mediaVolume;
 		c.musicShuffle = musicShuffle;
+		c.sideCard = sideCard;
 		c.musicRepeat = musicRepeat;
 		c.voiceSpeed = voiceSpeed;
 		c.soundMode = soundMode;
@@ -240,6 +253,12 @@ public final class PhoneSettings {
 		contactTones = tones;
 		if (java.util.Arrays.stream(CAMERA_TIMERS).noneMatch(t -> t == cameraTimer)) {
 			cameraTimer = 0;
+		}
+		if (newsSeen == null || newsSeen.length() > 16) {
+			newsSeen = "";
+		}
+		if (callCameraMode < CALL_MODE_BACK || callCameraMode > CALL_MODE_REAL) {
+			callCameraMode = CALL_MODE_DOLL;
 		}
 		return this;
 	}
@@ -480,6 +499,19 @@ public final class PhoneSettings {
 		return welcomeDone;
 	}
 
+	public String newsSeen() {
+		return newsSeen;
+	}
+
+	boolean setNewsSeen(String v) {
+		String clean = v == null ? "" : v;
+		if (clean.equals(newsSeen)) {
+			return false;
+		}
+		newsSeen = clean;
+		return true;
+	}
+
 	boolean setWelcomeDone(boolean v) {
 		if (v == welcomeDone) {
 			return false;
@@ -591,6 +623,18 @@ public final class PhoneSettings {
 			return false;
 		}
 		mediaVolume = v;
+		return true;
+	}
+
+	public boolean sideCard() {
+		return sideCard;
+	}
+
+	boolean setSideCard(boolean v) {
+		if (v == sideCard) {
+			return false;
+		}
+		sideCard = v;
 		return true;
 	}
 
@@ -765,6 +809,19 @@ public final class PhoneSettings {
 			return false;
 		}
 		cameraTimer = seconds;
+		return true;
+	}
+
+	/** O modo da câmera da última videochamada ({@code CALL_MODE_*}). */
+	public int callCameraMode() {
+		return callCameraMode;
+	}
+
+	boolean setCallCameraMode(int mode) {
+		if (mode == callCameraMode || mode < CALL_MODE_BACK || mode > CALL_MODE_REAL) {
+			return false;
+		}
+		callCameraMode = mode;
 		return true;
 	}
 }

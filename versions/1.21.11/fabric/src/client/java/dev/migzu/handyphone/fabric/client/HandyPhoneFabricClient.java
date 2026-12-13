@@ -25,25 +25,13 @@ import net.minecraft.client.Minecraft;
 
 /**
  * A cola do cliente com o Fabric 1.21.11: o celular em si ({@code versions/1.21.11/mc/}, {@link HandyPhoneMc}, o mesmo do NeoForge 1.21.11) não
- * conhece o carregador; aqui ficam a tecla, o HUD, os eventos de tick, entrada e saída, a rede ({@link ClientPlatform}) e o item na aba criativa.
+ * conhece o carregador; aqui ficam a tecla, o HUD, os eventos de tick, entrada e saída, a rede ({@link ClientPlatform}).
  * O feixe da rota vem do {@code RouteBeamMixin} do próprio {@code mc}.
  */
 public final class HandyPhoneFabricClient implements ClientModInitializer, ClientPlatform {
 	@Override
 	public void onInitializeClient() {
 		HandyPhoneMc.setPlatform(this);
-		// O item do celular só vai à aba criativa onde o servidor o conhece: partida local ou servidor Fabric (com o mod). No plugin Paper (marca
-		// "Paper") ele cairia a conexão ao ser pego; marca desconhecida (proxy) = esconde, o que nunca faz mal (o item não serve para nada).
-		HandyPhone.creativeTabVisible = () -> {
-			Minecraft mc = Minecraft.getInstance();
-			if (mc.getSingleplayerServer() != null) {
-				return true;
-			}
-			var connection = mc.getConnection();
-			String brand = connection == null ? null : connection.serverBrand();
-			// A marca "fabric" sozinha não basta (servidor Fabric sem o HandyPhone): ele também tem de ter anunciado os canais do celular.
-			return brand != null && brand.toLowerCase(Locale.ROOT).contains("fabric") && FabricClientNet.canSend(PhonePayloads.Sync.TYPE);
-		};
 		// Sons, pacotes e o celular dos outros, já aqui (o Fabric entrega tudo na thread do cliente, como antes da divisão em mc/).
 		HandyPhoneMc.init();
 		// A categoria da tecla em Controles: o mc cria o mesmo record (igual pelo id); o jogo só a lista se for registrada.

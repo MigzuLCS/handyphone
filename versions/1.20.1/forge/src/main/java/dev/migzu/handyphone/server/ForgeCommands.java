@@ -2,6 +2,7 @@ package dev.migzu.handyphone.server;
 
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.migzu.handyphone.HandyPhoneCore;
 import dev.migzu.handyphone.forge.ForgeText;
 import com.mojang.brigadier.context.CommandContext;
@@ -23,6 +24,7 @@ import net.minecraft.network.chat.Component;
  *   <li>{@code /handyphone mute <player> [minutes]}: o jogador não envia mais nada pelo celular (sem prazo se não
  *       disser os minutos);</li>
  *   <li>{@code /handyphone unmute <player>};</li>
+ *   <li>{@code /handyphone number <player> <number|random>}: troca o número de telefone (1.8; o antigo fica aposentado);</li>
  *   <li>{@code /handyphone wipe <player>}: apaga as mensagens, os grupos criados, as fotos e os locais dele, depois de
  *       arquivar tudo em {@code <mundo>/handyphone/moderacao/};</li>
  *   <li>{@code /handyphone info <player>}: um resumo do que a conta tem;</li>
@@ -59,6 +61,10 @@ public final class ForgeCommands {
 				.then(Commands.literal("unmute")
 					.then(Commands.argument("player", GameProfileArgument.gameProfile())
 						.executes(ctx -> run(ctx, PhoneService::adminUnmute))))
+				.then(Commands.literal("number")
+					.then(Commands.argument("player", GameProfileArgument.gameProfile())
+						.then(Commands.argument("number", StringArgumentType.word())
+							.executes(ctx -> run(ctx, target -> PhoneService.adminNumber(target, StringArgumentType.getString(ctx, "number")))))))
 				.then(Commands.literal("wipe")
 					.then(Commands.argument("player", GameProfileArgument.gameProfile())
 						.executes(ctx -> run(ctx, PhoneService::adminWipe))))

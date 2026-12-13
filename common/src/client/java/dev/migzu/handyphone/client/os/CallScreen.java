@@ -15,6 +15,8 @@ import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * A tela da ligação: chamando, chamada recebida, em ligação e encerrada, desenhada sobre a tela inteira do aparelho (e a
@@ -66,6 +68,11 @@ final class CallScreen extends AppContent {
 			g.fill(new Rectangle2D.Float(x, y, w, h * 0.5f));
 		}
 		g.setStroke(new BasicStroke(1f));
+		if (os.callVideoMode() && !os.isStill()) {
+			// Videochamada (1.8). A vista de fora nunca leva vídeo: só a tela genérica.
+			drawVideoCall(g, os, call, x, y, w, h);
+			return;
+		}
 
 		boolean group = call.conversation != 0;
 		PhoneData.Conversation groupConversation = group ? os.data.conversation(call.conversation) : null;
@@ -151,6 +158,9 @@ final class CallScreen extends AppContent {
 			case PhoneData.CALL_OUTGOING -> roundButton(g, "hangup", Lang.t("handyphone.cancel"), cx, by, RED, true, () -> os.declineCall());
 			case PhoneData.CALL_ACTIVE -> {
 				micButton(g, os, cx - 38, by, call.muted);
+				if (os.data.videoAvailable && !os.isStill()) {
+					cameraButton(g, os, cx, by + 2, 15);
+				}
 				roundButton(g, "hangup", Lang.t("handyphone.call.hangup"), cx + 38, by, RED, true, () -> os.declineCall());
 			}
 			default -> {
@@ -318,6 +328,251 @@ final class CallScreen extends AppContent {
 		g.setColor(new Color(255, 255, 255, 200));
 		g.setFont(Ui.font(Font.PLAIN, 7.4f));
 		Ui.centered(g, Lang.t(muted ? "handyphone.call.unmute" : "handyphone.call.mute"), cx, top + r * 2 + 11);
+	}
+
+	// ------------------------------------------------------------------ videochamada (1.8)
+
+	/** Centros dos quatro botões da videochamada (câmera, virar, microfone, desligar), em coordenadas da face. */
+	static float[] videoButtonCenter(float[] screen, int index) {
+		float cx = screen[0] + screen[2] / 2f, top = screen[1] + screen[3] - 82;
+		return new float[] {cx + (index - 1.5f) * 40, top + 15};
+	}
+
+	/** A área dos vídeos na tela da chamada: {x, y, w, h} em pontos da face. */
+	static float[] videoArea(float x, float y, float w, float h) {
+		float top = y + 46, bottom = y + h - 82 - 16;
+		return new float[] {x + 6, top, w - 12, bottom - top};
+	}
+
+	private void drawVideoCall(Graphics2D g, PhoneOS os, PhoneData.Call call, float x, float y, float w, float h) {
+		float cx = x + w / 2f;
+		boolean group = call.conversation != 0;
+		PhoneData.Conversation groupConversation = group ? os.data.conversation(call.conversation) : null;
+		String peer = call.firstNumber();
+		String name = group ? (groupConversation != null ? groupConversation.title : Lang.t("handyphone.call.group_default"))
+			: peer.isEmpty() ? Lang.t("handyphone.call.default_name") : os.data.displayName(peer);
+		g.setColor(Color.WHITE);
+		g.setFont(Ui.font(Font.BOLD, 10.5f));
+		Ui.centered(g, fit(g, name, w - 24), cx, y + 28);
+		g.setColor(new Color(255, 255, 255, 170));
+		g.setFont(Ui.font(Font.PLAIN, 7.6f));
+		Ui.centered(g, duration((PhoneClock.millis() - call.answeredLocalMs) / 1000), cx, y + 39);
+
+		float[] area = videoArea(x, y, w, h);
+		float s = CallVideo.ATLAS_SCALE;
+		int aw = Math.round(area[2] * s), ah = Math.round(area[3] * s);
+		PhoneData.Video video = os.data.video.call() == call.id ? os.data.video : PhoneData.Video.NONE;
+		List<PhoneData.VideoSlot> slots = video.slots();
+		boolean mine = os.callCamera != PhoneOS.CALL_CAMERA_OFF;
+		boolean mirror = os.callCamera == PhoneOS.CALL_CAMERA_FRONT;
+		List<CallVideo.Tile> tiles = new ArrayList<>();
+		// Em grupo (2+ outros) o próprio vídeo é mais um quadro da grade; com um só outro, quadrinho no canto.
+		boolean selfInGrid = mine && slots.size() >= 2;
+		List<int[]> cells = CallVideo.grid(slots.size() + (selfInGrid ? 1 : 0), aw, ah, Math.round(3 * s));
+		for (int i = 0; i < slots.size(); i++) {
+			int[] c = cells.get(i);
+			tiles.add(new CallVideo.Tile(slots.get(i).number(), c[0], c[1], c[2], c[3], false));
+		}
+		int[] pip = null;
+		if (mine) {
+			if (selfInGrid) {
+				pip = cells.get(slots.size());
+			} else if (slots.isEmpty()) {
+				// Só eu com a câmera: o próprio vídeo ocupa a área (como o "esperando" de um celular de verdade).
+				pip = new int[] {0, 0, aw, ah};
+			} else {
+				int pw = Math.round(aw * (slots.size() == 1 ? 0.36f : 0.3f)), ph = Math.round(pw * 9 / 16f);
+				int margin = Math.round(5 * s);
+				pip = new int[] {aw - pw - margin, ah - ph - margin, pw, ph};
+			}
+			tiles.add(new CallVideo.Tile("", pip[0], pip[1], pip[2], pip[3], mirror));
+		}
+		os.callVideo.layout(aw, ah, tiles);
+		java.awt.image.BufferedImage atlas = os.callVideo.atlas();
+		boolean glass = os.videoHole(g, CallVideo.SURFACE_ID, os.callVideo::atlas, aw, ah, area[0], area[1], area[2], area[3], 12);
+		if (!glass) {
+			Shape oldClip = g.getClip();
+			g.clip(new RoundRectangle2D.Float(area[0], area[1], area[2], area[3], 12, 12));
+			if (atlas != null && atlas.getWidth() == aw && atlas.getHeight() == ah) {
+				AffineTransform t = g.getTransform();
+				g.translate(area[0], area[1]);
+				g.scale(1 / s, 1 / s);
+				g.drawImage(atlas, 0, 0, null);
+				g.setTransform(t);
+			} else {
+				g.setColor(new Color(0x101317));
+				g.fill(new Rectangle2D.Float(area[0], area[1], area[2], area[3]));
+			}
+			g.setClip(oldClip);
+		}
+		os.callAtlasDrawn = atlas;
+		os.callVideoOnGlassUsed = glass;
+
+		// Por cima dos vídeos: nomes, "pausada", a borda do quadrinho.
+		for (int i = 0; i < slots.size(); i++) {
+			int[] c = cells.get(i);
+			float tx = area[0] + c[0] / s, ty = area[1] + c[1] / s, tw = c[2] / s, th = c[3] / s;
+			PhoneData.VideoSlot slot = slots.get(i);
+			boolean paused = slot.state() != 1 || !os.callVideo.hasFrame(slot.number());
+			if (paused) {
+				// Sem quadro (pausada, ou o primeiro ainda não chegou): a foto e o aviso no lugar.
+				float r = Math.min(16, Math.min(tw, th) * 0.22f);
+				avatar(g, os, dev.migzu.handyphone.net.PhonePayloads.AVATAR_PHONE, slot.number(), slot.number(), os.data.displayName(slot.number()),
+					tx + tw / 2, ty + th / 2 - 4, r);
+				if (slot.state() != 1) {
+					g.setColor(new Color(255, 255, 255, 170));
+					g.setFont(Ui.font(Font.PLAIN, 6.8f));
+					Ui.centered(g, fit(g, Lang.t("handyphone.call.video.paused"), tw - 6), tx + tw / 2, ty + th / 2 + r + 6);
+				}
+			}
+			if (slots.size() >= 2) {
+				g.setFont(Ui.font(Font.BOLD, 6.6f));
+				String label = fit(g, os.data.displayName(slot.number()), tw - 12);
+				float lw = Ui.textWidth(g, label);
+				g.setColor(new Color(0, 0, 0, 120));
+				g.fill(new RoundRectangle2D.Float(tx + 3, ty + th - 12, lw + 6, 9, 5, 5));
+				g.setColor(Color.WHITE);
+				Ui.text(g, label, tx + 6, ty + th - 5.3f);
+			}
+		}
+		if (pip != null) {
+			float px = area[0] + pip[0] / s, py = area[1] + pip[1] / s, pw = pip[2] / s, ph = pip[3] / s;
+			if (slots.size() == 1) {
+				g.setColor(new Color(255, 255, 255, 200));
+				g.setStroke(new BasicStroke(1f));
+				g.draw(new RoundRectangle2D.Float(px, py, pw, ph, 5, 5));
+			}
+			if (!os.callVideo.hasFrame("")) {
+				g.setColor(new Color(255, 255, 255, 170));
+				g.setFont(Ui.font(Font.PLAIN, 6.8f));
+				Ui.centered(g, fit(g, Lang.t("handyphone.call.video.starting"), pw - 4), px + pw / 2, py + ph / 2 + 2);
+			}
+		}
+		modeLabel(g, os, area[0] + area[2] / 2, area[1] + 8);
+		if (call.muted) {
+			g.setColor(new Color(255, 255, 255, 150));
+			g.setFont(Ui.font(Font.PLAIN, 7f));
+			Ui.centered(g, Lang.t("handyphone.call.you_muted"), cx, area[1] + area[3] + 10);
+		}
+
+		float by = y + h - 82;
+		float[] screen = {x, y, w, h};
+		float[] c0 = videoButtonCenter(screen, 0), c1 = videoButtonCenter(screen, 1), c2 = videoButtonCenter(screen, 2), c3 = videoButtonCenter(screen, 3);
+		cameraButton(g, os, c0[0], by, 15);
+		flipButton(g, os, c1[0], by, 15);
+		smallMicButton(g, os, c2[0], by, call.muted);
+		smallHangup(g, os, c3[0], by);
+	}
+
+	/**
+	 * O nome do modo da câmera (traseira, boneco, selfie real) por um instante depois de trocar pelo botão de virar, numa pílula no alto do
+	 * vídeo; some aos poucos no fim (1.8, decisão do Migzu em 2026-12-13: o selo "Selfie real" saiu da tela).
+	 */
+	private void modeLabel(Graphics2D g, PhoneOS os, float cx, float top) {
+		double age = os.time - os.callModeShownAt;
+		if (age < 0 || age > PhoneOS.CALL_MODE_LABEL_SECONDS || os.callCamera == PhoneOS.CALL_CAMERA_OFF) {
+			return;
+		}
+		float fade = (float) Math.min(1.0, (PhoneOS.CALL_MODE_LABEL_SECONDS - age) / 0.3);
+		String label = Lang.t(switch (os.callCameraMode()) {
+			case PhoneSettings.CALL_MODE_BACK -> "handyphone.call.mode.back";
+			case PhoneSettings.CALL_MODE_REAL -> "handyphone.call.real_selfie";
+			default -> "handyphone.call.mode.doll";
+		});
+		g.setFont(Ui.font(Font.BOLD, 7.4f));
+		float w = Ui.textWidth(g, label) + 16, h = 15;
+		g.setColor(new Color(0, 0, 0, Math.round(150 * fade)));
+		g.fill(new RoundRectangle2D.Float(cx - w / 2, top, w, h, h, h));
+		g.setColor(new Color(255, 255, 255, Math.round(255 * fade)));
+		Ui.centered(g, label, cx, top + 10.4f);
+	}
+
+	/** Liga e desliga a própria câmera. Com a câmera ligada, o botão fica branco (como o mudo). */
+	private void cameraButton(Graphics2D g, PhoneOS os, float cx, float top, float r) {
+		boolean on = os.callCamera != PhoneOS.CALL_CAMERA_OFF;
+		boolean full = !on && os.data.video.call() == os.data.call.id && !os.data.video.slotFree();
+		boolean down = hit("video", cx - r - 4, top - 4, r * 2 + 8, r * 2 + 22, PhoneSound.BUTTON, () -> os.toggleCallCamera());
+		g.setColor(on ? Color.WHITE : (down ? new Color(255, 255, 255, 70) : new Color(255, 255, 255, full ? 18 : 40)));
+		g.fill(new Ellipse2D.Float(cx - r, top, r * 2, r * 2));
+		Color ink = on ? new Color(0x23252C) : new Color(255, 255, 255, full ? 110 : 255);
+		float my = top + r;
+		g.setColor(ink);
+		// Câmera de vídeo: corpo e a lente em triângulo do lado.
+		g.fill(new RoundRectangle2D.Float(cx - 7.5f, my - 4.5f, 10.5f, 9f, 3f, 3f));
+		java.awt.geom.Path2D.Float lens = new java.awt.geom.Path2D.Float();
+		lens.moveTo(cx + 3.6f, my - 1.4f);
+		lens.lineTo(cx + 7.8f, my - 4.2f);
+		lens.lineTo(cx + 7.8f, my + 4.2f);
+		lens.lineTo(cx + 3.6f, my + 1.4f);
+		lens.closePath();
+		g.fill(lens);
+		g.setStroke(new BasicStroke(1f));
+		g.setColor(new Color(255, 255, 255, 200));
+		g.setFont(Ui.font(Font.PLAIN, 7.2f));
+		Ui.centered(g, Lang.t("handyphone.call.camera"), cx, top + r * 2 + 11);
+	}
+
+	/** Vira a câmera (frente e trás); apagado com a câmera desligada. */
+	private void flipButton(Graphics2D g, PhoneOS os, float cx, float top, float r) {
+		boolean on = os.callCamera != PhoneOS.CALL_CAMERA_OFF;
+		boolean down = on && hit("video_flip", cx - r - 4, top - 4, r * 2 + 8, r * 2 + 22, PhoneSound.BUTTON, () -> os.flipCallCamera());
+		g.setColor(down ? new Color(255, 255, 255, 70) : new Color(255, 255, 255, on ? 40 : 18));
+		g.fill(new Ellipse2D.Float(cx - r, top, r * 2, r * 2));
+		float my = top + r;
+		g.setColor(new Color(255, 255, 255, on ? 255 : 110));
+		g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		// Duas setas curvas iguais, uma girada meia volta em relação à outra, girando no sentido do relógio.
+		curvedArrow(g, cx, my, 6f, 165, 25);
+		curvedArrow(g, cx, my, 6f, 345, 205);
+		g.setStroke(new BasicStroke(1f));
+		g.setColor(new Color(255, 255, 255, on ? 200 : 110));
+		g.setFont(Ui.font(Font.PLAIN, 7.2f));
+		Ui.centered(g, Lang.t("handyphone.call.flip"), cx, top + r * 2 + 11);
+	}
+
+	/**
+	 * Um arco de círculo com ponta de seta cheia no fim, no sentido do relógio na tela: de {@code fromDeg} a {@code toDeg} (graus, anti-horário
+	 * a partir da direita, como no {@link Arc2D}; {@code fromDeg > toDeg}). A ponta segue a curva (base no raio), o traço termina dentro dela; usa o traço atual.
+	 */
+	private static void curvedArrow(Graphics2D g, float cx, float cy, float r, float fromDeg, float toDeg) {
+		float headLen = 3.4f, headHalf = 2.4f;
+		float headDeg = (float) Math.toDegrees(headLen / r);
+		float arcEnd = toDeg + headDeg * 0.55f;
+		java.awt.geom.Area shape = new java.awt.geom.Area(g.getStroke().createStrokedShape(
+				new Arc2D.Float(cx - r, cy - r, r * 2, r * 2, arcEnd, fromDeg - arcEnd, Arc2D.OPEN)));
+		double tip = Math.toRadians(toDeg), base = Math.toRadians(toDeg + headDeg);
+		float tx = cx + (float) Math.cos(tip) * r, ty = cy - (float) Math.sin(tip) * r;
+		float bx = (float) Math.cos(base), by = -(float) Math.sin(base);
+		java.awt.geom.Path2D.Float head = new java.awt.geom.Path2D.Float();
+		head.moveTo(tx, ty);
+		head.lineTo(cx + bx * (r + headHalf), cy + by * (r + headHalf));
+		head.lineTo(cx + bx * (r - headHalf), cy + by * (r - headHalf));
+		head.closePath();
+		// Cantos levemente arredondados (meio traço fino em volta), tudo num só preenchimento: sem sobreposição mais forte com cor translúcida.
+		shape.add(new java.awt.geom.Area(head));
+		shape.add(new java.awt.geom.Area(new BasicStroke(0.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND).createStrokedShape(head)));
+		g.fill(shape);
+	}
+
+	private void smallMicButton(Graphics2D g, PhoneOS os, float cx, float top, boolean muted) {
+		AffineTransform t = g.getTransform();
+		// O botão de mudo de sempre, um pouco menor (raio 15 em vez de 17), no mesmo centro.
+		float k = 15f / 17f;
+		g.translate(cx, top);
+		g.scale(k, k);
+		g.translate(-cx, -top);
+		micButton(g, os, cx, top, muted);
+		g.setTransform(t);
+	}
+
+	private void smallHangup(Graphics2D g, PhoneOS os, float cx, float top) {
+		AffineTransform t = g.getTransform();
+		float k = 15f / 17f;
+		g.translate(cx, top);
+		g.scale(k, k);
+		g.translate(-cx, -top);
+		roundButton(g, "hangup", Lang.t("handyphone.call.hangup"), cx, top, RED, true, () -> os.declineCall());
+		g.setTransform(t);
 	}
 
 	/** A barra verde no topo da tela quando a ligação segue com a tela minimizada; tocar nela reabre a tela da ligação. */

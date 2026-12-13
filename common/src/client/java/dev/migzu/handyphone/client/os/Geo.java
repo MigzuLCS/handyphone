@@ -66,8 +66,22 @@ public final class Geo {
 		return distance(Math.hypot(x + 0.5 - fix.x(), z + 0.5 - fix.z()));
 	}
 
+	/**
+	 * Coordenadas escondidas (1.8, issue #7): o servidor pediu ({@code mapShowCoordinates=false}) ou a gamerule {@code reducedDebugInfo}
+	 * está ligada. Quem decide é o {@link PhoneOS}; aqui só se lê.
+	 */
+	static volatile boolean coordsHidden;
+
+	/** As coordenadas estão escondidas agora? */
+	public static boolean coordsHidden() {
+		return coordsHidden;
+	}
+
 	/** "X 120  Y 64  Z -30" (sem o Y quando o ponto veio do mapa e não tem altura). */
 	public static String coords(int x, boolean hasY, int y, int z) {
+		if (coordsHidden) {
+			return Lang.t("handyphone.map.coords_hidden");
+		}
 		return hasY ? "X " + x + "  Y " + y + "  Z " + z : "X " + x + "  Z " + z;
 	}
 

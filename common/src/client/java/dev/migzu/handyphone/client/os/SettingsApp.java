@@ -478,8 +478,8 @@ final class SettingsApp extends AppContent {
 			PhoneSettings.MIN_SCROLL_SPEED, PhoneSettings.MAX_SCROLL_SPEED, 25, v -> os.changeSettings(x -> x.setScrollSpeed(v)), rx, ry, rw, accent);
 		ry = slider(g, os, "slider:sway", Lang.t("handyphone.settings.hand_sway"), percent(s.handSway()), s.handSway(), 0, 100, 10,
 			v -> os.changeSettings(x -> x.setHandSway(v)), rx, ry, rw, accent);
-		toggleRow(g, rx, ry, rw, accent, "toggle:hint", Lang.t("handyphone.settings.controls_hint.title"),
-			Lang.t("handyphone.settings.controls_hint.subtitle"), s.controlsHint(), PhoneSound.SELECT,
+		toggleRow(g, rx, ry, rw, accent, "toggle:hint", Lang.t("handyphone.settings.hints.title"),
+			Lang.t("handyphone.settings.hints.subtitle"), s.controlsHint(), PhoneSound.SELECT,
 			() -> os.changeSettings(x -> x.setControlsHint(!x.controlsHint())));
 		return ry + TOGGLE_H + GAP;
 	}
@@ -726,6 +726,10 @@ final class SettingsApp extends AppContent {
 		toggleRow(g, rx, ry, rw, accent, "sound:keyboard", Lang.t("handyphone.settings.keyboard_sounds.title"),
 			Lang.t("handyphone.settings.keyboard_sounds.subtitle"), s.keyboardSounds(), PhoneSound.SELECT,
 			() -> os.setKeyboardSounds(!os.keyboardSounds()));
+		ry += TOGGLE_H + GAP;
+		toggleRow(g, rx, ry, rw, accent, "toggle:side_card", Lang.t("handyphone.settings.side_card.title"),
+			Lang.t("handyphone.settings.side_card.subtitle"), s.sideCard(), PhoneSound.SELECT,
+			() -> os.changeSettings(x -> x.setSideCard(!x.sideCard())));
 		ry += TOGGLE_H + GAP;
 
 		// De qual tema vêm os sons (o visual e os sons separados). Tocar numa opção toca uma amostra.

@@ -230,7 +230,7 @@ public final class LocationService {
 	 */
 	private void refreshMapInfo(PhonePlayer player, PlayerState state) {
 		MapTiles.Info info = activeTiles.info(state.dimension);
-		boolean rendered = config().mapTilesEnabled && info.available();
+		boolean rendered = tilesOn() && info.available();
 		int zoom = rendered ? info.maxZoom() : -1;
 		if (activeTiles.installed() != state.sentInstalled || rendered != state.sentRendered || zoom != state.sentZoom) {
 			state.epoch++;
@@ -240,9 +240,21 @@ public final class LocationService {
 		}
 	}
 
+	/** Tiles do squaremap ligados (a opção própria e o app Mapa existindo). */
+	private boolean tilesOn() {
+		return config().mapTilesEnabled && config().mapEnabled;
+	}
+
+	/** O que o dono permite no app Mapa (pacote novo da 1.8; celular 1.7 não o recebe). */
+	PhonePayloads.MapAccess mapAccess() {
+		int flags = (config().mapEnabled ? 0 : PhonePayloads.MAP_APP_OFF) | (config().mapShowCoordinates ? 0 : PhonePayloads.MAP_NO_COORDS);
+		return new PhonePayloads.MapAccess(flags);
+	}
+
 	private void sendMapInfo(PhonePlayer player, PlayerState state) {
+		PhoneService.send(player, mapAccess());
 		MapTiles.Info info = activeTiles.info(state.dimension);
-		boolean rendered = config().mapTilesEnabled && info.available();
+		boolean rendered = tilesOn() && info.available();
 		state.sentInstalled = activeTiles.installed();
 		state.sentRendered = rendered;
 		state.sentZoom = rendered ? info.maxZoom() : -1;
@@ -267,7 +279,7 @@ public final class LocationService {
 		}
 		state.requestTokens -= 1;
 		refreshDimension(player, state);
-		if (!config().mapTilesEnabled || !activeTiles.installed()) {
+		if (!tilesOn() || !activeTiles.installed()) {
 			tileUnavailable(player, p, PhonePayloads.TILE_MISSING);
 			return;
 		}
