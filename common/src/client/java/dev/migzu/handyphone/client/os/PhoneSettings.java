@@ -74,6 +74,10 @@ public final class PhoneSettings {
 	private boolean welcomeDone = false;
 	/** A versão das últimas Novidades já mostradas (1.8; vazio = nenhuma). Nunca aparecem duas vezes na mesma instalação. */
 	private String newsSeen = "";
+	/** Apps cuja dica de primeira vez já apareceu (1.8.1; nunca duas vezes). Arquivo sem o campo = nenhuma. */
+	private java.util.List<String> tipsSeen = new java.util.ArrayList<>();
+	/** A oferta do tour ("Conhecer o celular?") já apareceu (1.8.1; uma vez só). */
+	private boolean tourOffered = false;
 	/** Bolinhas de notificação ao lado da barra de itens (1.5). Arquivo sem o campo = ligadas. */
 	private boolean hudIcons = true;
 	/** Quais bolinhas aparecem (com a chave geral ligada): mensagens, chamadas perdidas, localização, scroll.in. Sem o campo = todas. */
@@ -172,6 +176,8 @@ public final class PhoneSettings {
 		c.seasonal = seasonal;
 		c.welcomeDone = welcomeDone;
 		c.newsSeen = newsSeen;
+		c.tipsSeen = new java.util.ArrayList<>(tipsSeen);
+		c.tourOffered = tourOffered;
 		c.hudIcons = hudIcons;
 		c.hudMessages = hudMessages;
 		c.hudMissed = hudMissed;
@@ -257,6 +263,15 @@ public final class PhoneSettings {
 		if (newsSeen == null || newsSeen.length() > 16) {
 			newsSeen = "";
 		}
+		java.util.List<String> tips = new java.util.ArrayList<>();
+		if (tipsSeen != null) {
+			for (String t : tipsSeen) {
+				if (t != null && t.length() <= 32 && !tips.contains(t) && tips.size() < 64) {
+					tips.add(t);
+				}
+			}
+		}
+		tipsSeen = tips;
 		if (callCameraMode < CALL_MODE_BACK || callCameraMode > CALL_MODE_REAL) {
 			callCameraMode = CALL_MODE_DOLL;
 		}
@@ -501,6 +516,32 @@ public final class PhoneSettings {
 
 	public String newsSeen() {
 		return newsSeen;
+	}
+
+	/** A dica de primeira vez deste app já apareceu. */
+	public boolean tipSeen(String appId) {
+		return tipsSeen != null && tipsSeen.contains(appId);
+	}
+
+	boolean setTipSeen(String appId) {
+		if (tipSeen(appId)) {
+			return false;
+		}
+		tipsSeen = tipsSeen == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(tipsSeen);
+		tipsSeen.add(appId);
+		return true;
+	}
+
+	public boolean tourOffered() {
+		return tourOffered;
+	}
+
+	boolean setTourOffered(boolean v) {
+		if (v == tourOffered) {
+			return false;
+		}
+		tourOffered = v;
+		return true;
 	}
 
 	boolean setNewsSeen(String v) {

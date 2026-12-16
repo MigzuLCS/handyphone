@@ -58,7 +58,17 @@ public final class PhoneConfig {
 		+ "square of that number (about 80 KB/s per camera per viewer). videoMaxKBps caps what each player sends. | Map app (mapEnabled=false): hides the Map app on every phone and stops serving map tiles (location messages "
 		+ "and live location keep their own options). mapShowCoordinates=false hides coordinates (position numbers) on the phone: in the Map, saved places, "
 		+ "live location, messages and photo info; the map and distances stay. The gamerule reducedDebugInfo does the same. Like the reduced F3 screen, "
-		+ "this is a CONVENIENCE, not protection: a modified client still knows positions.";
+		+ "this is a CONVENIENCE, not protection: a modified client still knows positions. | Map terrain comes from BlueMap or squaremap (either one, "
+		+ "installed on the server; the phone only reads the tiles they already rendered). mapSource=auto (default) uses BlueMap when it has tiles for "
+		+ "that dimension, otherwise squaremap; mapSource=bluemap or squaremap uses only that one. BlueMap must store its maps as files (the "
+		+ "default, bluemap/web/maps); with SQL storage or another storage folder the phone can't read them and falls back to squaremap. "
+		+ "bluemapMaps picks the BlueMap map of a dimension by hand, for example {\"minecraft:overworld\": \"world\"} (the id is the name of "
+		+ "the map's .conf file), when there are several maps of the same world. With auto, BlueMap wins as soon as it has rendered anything for "
+		+ "that dimension, even if squaremap has more: use mapSource=squaremap until BlueMap finishes. If BlueMap is stopped mid-render, some of its "
+		+ "tiles can stay half drawn: /bluemap force-update redraws them. With BlueMap, changes in the world reach the phone map after a few minutes "
+		+ "(BlueMap only redraws chunks after the game saves them, then waits update-cooldown and its render queue); for faster updates set "
+		+ "update-cooldown to 10-15 (recent BlueMap versions) and raise render-thread-count in BlueMap's core.conf (more CPU). On Minecraft 1.21.1, BlueMap 5.7 only updates the map when the server saves the world: squaremap is recommended there. Installing BlueMap shows its terrain to EVERY player (like squaremap), even if "
+		+ "your BlueMap web map was only for admins.";
 
 	/**
 	 * Aceita fotos enviadas do computador (arrastar ou colar). Desligado, o servidor
@@ -155,6 +165,16 @@ public final class PhoneConfig {
 	 * sabe as posições.
 	 */
 	public boolean mapShowCoordinates = true;
+	/**
+	 * De onde vem o terreno do app Mapa (1.8.1): {@code auto} (padrão) = o BlueMap quando ele tem tiles da dimensão, senão o squaremap;
+	 * {@code bluemap} ou {@code squaremap} = só aquele. Valor desconhecido vira {@code auto}.
+	 */
+	public String mapSource = "auto";
+	/**
+	 * Qual mapa do BlueMap usar em cada dimensão, quando a escolha automática não serve (vários mapas do mesmo mundo, multimundo):
+	 * {@code {"minecraft:overworld": "world"}} (o id é o nome do arquivo {@code maps/<id>.conf} do BlueMap). Vazio = automático.
+	 */
+	public java.util.Map<String, String> bluemapMaps = new java.util.LinkedHashMap<>();
 
 	/**
 	 * Liga as ligações de voz (precisam do Simple Voice Chat no servidor). Desligado, o servidor recusa ligar e o app
@@ -291,6 +311,19 @@ public final class PhoneConfig {
 		maxPhotosPerPlayer = Math.max(1, Math.min(maxPhotosPerPlayer, PhonePayloads.MAX_GALLERY));
 		photoTotalMb = Math.max(photoQuotaMb, Math.min(photoTotalMb, 1_000_000));
 		mapRadiusBlocks = Math.max(0, Math.min(mapRadiusBlocks, 30_000_000));
+		mapSource = mapSource == null ? "auto" : mapSource.trim().toLowerCase(java.util.Locale.ROOT);
+		if (!"bluemap".equals(mapSource) && !"squaremap".equals(mapSource)) {
+			mapSource = "auto";
+		}
+		java.util.Map<String, String> maps = new java.util.LinkedHashMap<>();
+		if (bluemapMaps != null) {
+			bluemapMaps.forEach((dimension, id) -> {
+				if (dimension != null && id != null && maps.size() < 64) {
+					maps.put(dimension, id);
+				}
+			});
+		}
+		bluemapMaps = maps;
 		maxSavedPlaces = Math.max(1, Math.min(maxSavedPlaces, 100));
 		maxCallParticipants = Math.max(2, Math.min(maxCallParticipants, 32));
 		ringSeconds = Math.max(5, Math.min(ringSeconds, 120));

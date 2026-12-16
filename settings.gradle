@@ -15,7 +15,7 @@ rootProject.name = 'handyphone'
 // Organização (docs/planos/organizacao-versoes.md): common/ e paper/ na raiz; cada versão do Minecraft em versions/<versão>/<loader>.
 // common = o núcleo em Java puro (protocolo, servidor, PhoneOS), que todos os loaders levam no próprio jar.
 // paper = o plugin Paper 26.3 (só o lado do servidor; os jogadores usam o mod no cliente).
-// fabric26.3 = o mod Fabric 26.3 (Loom), em versions/26.3/fabric.
+// fabric26.3 = o mod Fabric 26.3 (Loom), em versions/26.3/fabric; fabric26.4 = o port Fabric 26.4 (cópia adaptada), em versions/26.4/fabric.
 // mc1.21.1 = o cliente do celular só com o Minecraft 1.21.1 puro (versions/1.21.1/mc), compilado dentro do fabric1.21.1 e do neoforge1.21.1.
 // fabric1.21.1 = o port Fabric 1.21.1 (Loom com remapeamento, Java 21); neoforge1.21.1 = o port NeoForge 1.21.1 (ModDevGradle, Java 21).
 // mc1.20.1, fabric1.20.1 e forge1.20.1 = o mesmo para o 1.20.1 (Java 17; o Forge em ModDevGradle legacyforge).
@@ -25,6 +25,7 @@ def modules = [
 	'common'        : 'common',
 	'paper'         : 'paper',
 	'fabric26.3'    : 'versions/26.3/fabric',
+	'fabric26.4'    : 'versions/26.4/fabric',
 	'mc1.21.1'      : 'versions/1.21.1/mc',
 	'fabric1.21.1'  : 'versions/1.21.1/fabric',
 	'neoforge1.21.1': 'versions/1.21.1/neoforge',

@@ -4,7 +4,10 @@ import com.destroystokyo.paper.event.player.PlayerPostRespawnEvent;
 import com.destroystokyo.paper.event.server.ServerTickEndEvent;
 import dev.migzu.handyphone.HandyPhoneCore;
 import dev.migzu.handyphone.net.PhonePayloads;
+import dev.migzu.handyphone.net.SharedChannel;
+import dev.migzu.handyphone.server.PhonePlayer;
 import dev.migzu.handyphone.server.PhoneService;
+import dev.migzu.handyphone.server.SharedLinks;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -31,6 +34,9 @@ import org.bukkit.event.world.WorldSaveEvent;
  * {@code PlayerJoinEvent} o celular ainda não é conhecido. Esperamos o {@code PlayerRegisterChannelEvent} do canal {@code sync_v3} e
  * rodamos o {@code onJoin} no tick seguinte: o evento sai canal a canal no meio do pacote de registro, e chamar na hora deixaria os
  * canais seguintes (bloqueados, galeria, histórico de ligações) de fora do {@code canSend}. Uma vez por conexão.
+ *
+ * <p><b>Canais novos (1.8.1, issue #3).</b> O cliente 1.8.1 anuncia só o {@code handyphone:s2c} e manda o Hello pelo {@code c2s}: o
+ * {@code onJoin} sai pelo Hello ({@link #helloReceived}), também na fila do AuthMe. Cliente 1.8.0 continua entrando pelo {@code sync_v3}.
  */
 final class PaperEvents implements Listener {
 	private static final String SYNC_CHANNEL = PhonePayloads.Sync.TYPE.id();
@@ -89,9 +95,14 @@ final class PaperEvents implements Listener {
 
 	/** Se o cliente já anunciou o canal do celular (reconexão que não manda novo registro), segue direto; senão espera o registro. */
 	private void joinIfReady(Player player) {
-		if (player.getListeningPluginChannels().contains(SYNC_CHANNEL)) {
+		if (player.getListeningPluginChannels().contains(SYNC_CHANNEL) || SharedLinks.hello(player.getUniqueId()) != null) {
 			scheduleJoin(player);
 		}
+	}
+
+	/** Chegou o primeiro Hello do cliente (canais novos): entra como pelo {@code sync_v3}. */
+	void helloReceived(Player player) {
+		scheduleJoin(player);
 	}
 
 	@EventHandler
@@ -101,6 +112,11 @@ final class PaperEvents implements Listener {
 			wrapper.channelRegistered(event.getChannel());
 		}
 		if (SYNC_CHANNEL.equals(event.getChannel())) {
+			scheduleJoin(event.getPlayer());
+		} else if (SharedChannel.TO_CLIENT_ID.equals(event.getChannel()) && SharedLinks.hello(event.getPlayer().getUniqueId()) != null) {
+			// O Hello do cliente chegou antes do anúncio dele (o Fabric manda o Hello no JOIN e anuncia logo depois): o Paper só entrega
+			// mensagem em canal anunciado, então a resposta e o join saem agora.
+			plugin.platform().cached(event.getPlayer()).send(SharedChannel.localHello());
 			scheduleJoin(event.getPlayer());
 		}
 	}
@@ -130,11 +146,17 @@ final class PaperEvents implements Listener {
 			}
 			pending.remove(uuid);
 			Player now = Bukkit.getPlayer(uuid);
-			if (now != player || !now.isOnline() || !joined.add(uuid)) {
+			if (now != player || !now.isOnline()) {
+				return;
+			}
+			PhonePlayer phone = plugin.platform().cached(now);
+			// Canais novos: só com o Hello recebido E o s2c anunciado (os dois chegam em qualquer ordem; quem chegar por último entra).
+			boolean hello = SharedLinks.hello(uuid) != null;
+			if (hello != phone.usesSharedChannel() || !joined.add(uuid)) {
 				return;
 			}
 			try {
-				PhoneService.onJoin(plugin.platform().cached(now));
+				PhoneService.onJoin(phone);
 			} catch (RuntimeException e) {
 				HandyPhoneCore.LOGGER.error("HandyPhone: error setting up the phone of {}", now.getName(), e);
 			}

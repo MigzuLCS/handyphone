@@ -93,8 +93,19 @@ tasks.register("runPaperServer", xyz.jpenilla.runpaper.task.RunServer) {
 	description = "Sobe um Paper ${project.paper12111_version} com o HandyPhone (-Pvoice, -Pmap opcionais)."
 	minecraftVersion(project.paper12111_version)
 	runDirectory = rootProject.layout.projectDirectory.dir("run/1.21.11-paper")
-	pluginJars.from(tasks.named("jar").flatMap { it.archiveFile })
+	// -Ppluginjar=<arquivo>: outro jar do plugin (ex.: o da 1.8.0). -PchannelLimit=N: limite de canais por jogador do Paper (padrão 128; só no Paper 26.x),
+	// para simular um modpack grande (issue #3).
+	pluginJars.from(project.findProperty("pluginjar") != null ? files(project.findProperty("pluginjar")) : tasks.named("jar").flatMap { it.archiveFile })
 	systemProperty("com.mojang.eula.agree", "true")
+	if (project.hasProperty("channelLimit")) {
+		systemProperty("paper.pluginMessageChannelLimit", project.property("channelLimit").toString())
+	}
+	// -PfakeChannels=N: o plugin de teste dá N canais falsos a cada jogador que entra (modpack grande simulado; no Paper 1.21.11 o limite
+	// é fixo em 128 e o -PchannelLimit não vale).
+	if (project.hasProperty("fakeChannels")) {
+		pluginJars.from(tasks.named("testPluginJar").flatMap { it.archiveFile })
+		systemProperty("handyphone.test.fakeChannels", project.property("fakeChannels").toString())
+	}
 	minHeapSize = "1G"
 	maxHeapSize = "2G"
 	args("--nogui")

@@ -57,6 +57,8 @@ public final class PhoneData {
 	public int weatherFlags, weatherPrecip;
 	/** O dono do servidor desligou o app Mapa / escondeu as coordenadas (pacote {@code MapAccess}, 1.8). */
 	public boolean mapAppOff, mapNoCoords;
+	/** O terreno vem do BlueMap, que atualiza em minutos (bit {@code MAP_SLOW_UPDATES}, 1.8.1): o Mapa mostra uma linha discreta. */
+	public boolean mapSlowUpdates;
 	public int weatherClear = -1, weatherRain = -1, weatherThunder = -1;
 	public long weatherDayTime, weatherAt;
 	public volatile WeatherForecast.Result forecast;

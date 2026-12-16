@@ -38,9 +38,8 @@ public final class HandyPhoneFabricClient implements ClientModInitializer, Clien
 		KeyMapping.Category.register(HandyPhoneMc.CATEGORY.id());
 		KeyBindingHelper.registerKeyBinding(HandyPhoneMc.EXPAND_KEY);
 		KeyBindingHelper.registerKeyBinding(HandyPhoneMc.SOUND_MODE_KEY);
-		for (PacketType<?> type : PhonePayloads.TO_CLIENT) {
-			ClientPlayNetworking.registerGlobalReceiver(FabricNet.type(type), (packet, ctx) -> ClientNet.dispatch(packet.payload()));
-		}
+		// Os receptores (canais antigos e os dois novos, 1.8.1).
+		FabricClientNet.init(ClientNet::dispatch);
 		// O HUD fora do celular, com os mesmos ids de antes (a gravação das cenas e outros mods os acham por eles).
 		HudElementRegistry.addLast(HandyPhoneMc.id("location_hud"), RouteHud::render);
 		HudElementRegistry.addLast(HandyPhoneMc.id("call_hud"), CallHud::render);

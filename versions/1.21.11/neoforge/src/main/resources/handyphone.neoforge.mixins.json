@@ -4,6 +4,7 @@
 	"package": "dev.migzu.handyphone.neoforge.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"mixins": [
+		"CommonPlayChannelsMixin",
 		"MinecraftServerMixin"
 	],
 	"injectors": {

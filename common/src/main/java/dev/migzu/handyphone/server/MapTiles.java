@@ -28,7 +28,7 @@ import java.util.stream.Stream;
  * <p>Sem o squaremap instalado, {@link #info} diz "indisponível" e nada é lido. Só a classe
  * {@link SquaremapLink} toca a API dele, e ela só é carregada depois de conferir que o mod existe.
  */
-public final class MapTiles {
+public final class MapTiles implements TileSource {
 	public static final int TILE_SIZE = 512;
 	/** Tile maior que isto é recusado (um PNG de 512x512 do squaremap raramente passa de 200 KB). */
 	public static final int MAX_TILE_BYTES = dev.migzu.handyphone.net.PhonePayloads.MAX_TILE_BYTES;
@@ -39,9 +39,16 @@ public final class MapTiles {
 	private static final long INFO_TTL_MS = 30_000;
 	private static final long CACHE_BYTES = 16L * 1024 * 1024;
 
-	/** Situação do mapa de uma dimensão: {@code maxZoom} -1 quando não há tiles. */
-	public record Info(boolean available, int maxZoom) {
+	/** Fonte dos tiles, no {@link Info} (1.8.1): trocar de fonte reenvia o MapInfo com época nova, para não misturar os dois estilos na tela. */
+	public static final int SOURCE_SQUAREMAP = 0, SOURCE_BLUEMAP = 1;
+
+	/** Situação do mapa de uma dimensão: {@code maxZoom} -1 quando não há tiles; {@code source} = de onde vêm. */
+	public record Info(boolean available, int maxZoom, int source) {
 		static final Info NONE = new Info(false, -1);
+
+		public Info(boolean available, int maxZoom) {
+			this(available, maxZoom, SOURCE_SQUAREMAP);
+		}
 	}
 
 	private record CachedInfo(Info info, long expires) {
@@ -86,11 +93,13 @@ public final class MapTiles {
 	}
 
 	/** O servidor tem como entregar algum mapa (squaremap presente e pronto)? */
+	@Override
 	public boolean installed() {
 		return root.get() != null;
 	}
 
 	/** Existe mapa renderizado para essa dimensão ({@code "minecraft:overworld"})? */
+	@Override
 	public Info info(String dimension) {
 		long now = System.currentTimeMillis();
 		synchronized (this) {
@@ -111,6 +120,7 @@ public final class MapTiles {
 	}
 
 	/** Esquece o que sabia sobre as dimensões (os testes mexem na pasta de tiles). */
+	@Override
 	public synchronized void forget() {
 		infos.clear();
 		cache.clear();
@@ -171,6 +181,7 @@ public final class MapTiles {
 	}
 
 	/** Igual a {@link #read(String, int, int, int)}, com o carimbo da versão; se for igual a {@code have}, os bytes vêm null (sem ler o arquivo). */
+	@Override
 	public Tile read(String dimension, int zoom, int x, int z, long have) {
 		Info info = info(dimension);
 		if (!info.available() || !inRange(info.maxZoom(), zoom, x, z)) {

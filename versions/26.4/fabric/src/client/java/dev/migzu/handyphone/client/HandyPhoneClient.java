@@ -1,0 +1,76 @@
+package dev.migzu.handyphone.client;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import dev.migzu.handyphone.HandyPhone;
+import dev.migzu.handyphone.client.net.PhoneClientNet;
+import dev.migzu.handyphone.client.phone.CallAudio;
+import dev.migzu.handyphone.client.phone.CallHud;
+import dev.migzu.handyphone.client.phone.PhoneHintHud;
+import dev.migzu.handyphone.client.phone.PhoneWorldModel;
+import dev.migzu.handyphone.client.phone.KeyConflictNotice;
+import dev.migzu.handyphone.client.phone.PhoneCameraSource;
+import dev.migzu.handyphone.client.phone.LocationTracker;
+import dev.migzu.handyphone.client.phone.PhoneController;
+import dev.migzu.handyphone.client.phone.PhoneLang;
+import dev.migzu.handyphone.client.phone.RouteBeam;
+import dev.migzu.handyphone.client.phone.RouteHud;
+import dev.migzu.handyphone.client.phone.PhoneSounds;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.minecraft.client.KeyMapping;
+
+public class HandyPhoneClient implements ClientModInitializer {
+	public static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(HandyPhone.id("main"));
+	public static final KeyMapping EXPAND_KEY = new KeyMapping("key.handyphone.expand", InputConstants.KEY_Z, CATEGORY);
+	/** Troca o modo do celular (1.7); sem tecla padrão. */
+	public static final KeyMapping SOUND_MODE_KEY = new KeyMapping("key.handyphone.sound_mode", InputConstants.UNKNOWN.getValue(), CATEGORY);
+
+	@Override
+	public void onInitializeClient() {
+		PhoneSounds.register();
+		KeyMappingHelper.registerKeyMapping(EXPAND_KEY);
+		KeyMappingHelper.registerKeyMapping(SOUND_MODE_KEY);
+		PhoneClientNet.register();
+		RouteHud.register();
+		RouteBeam.register();
+		CallHud.register();
+		PhoneHintHud.register();
+		PhoneWorldModel.register();
+		// Os dois canais (1.8.1): depois de todos os receptores.
+		dev.migzu.handyphone.fabric.client.FabricClientNet.init();
+		// Tecla do celular presa a outro mapeamento (de outro mod, quase sempre): avisa no chat, uma vez por combinação.
+		ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) -> KeyConflictNotice.onJoin());
+
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+			PhoneLang.tick(mc);
+			PhoneCameraSource.INSTANCE.tick();
+			LocationTracker.tick(mc);
+			CallAudio.tick(mc);
+			PhoneWorldModel.tick(mc);
+			dev.migzu.handyphone.client.phone.PhoneLens.tick(mc);
+			KeyConflictNotice.tick(mc);
+			// Sem tela aberta, a tecla puxa o celular para a mão (câmera livre, roda no destaque) ou, já na mão, o guarda.
+			// Expandido, a tecla chega à tela de entrada (PhoneInputScreen), que volta o celular para a mão.
+			PhoneController.INSTANCE.handTick(mc);
+			// Modo do celular (1.7): Som -> Vibrar -> Silencioso, sem tecla padrão (o jogador escolhe em Controles); avisa na barra de ação.
+			while (SOUND_MODE_KEY.consumeClick()) {
+				int mode;
+				synchronized (PhoneController.INSTANCE.os) {
+					mode = PhoneController.INSTANCE.os.cycleSoundMode();
+				}
+				if (mc.player != null) {
+					mc.player.sendOverlayMessage(net.minecraft.network.chat.Component.translatable("handyphone.hud.sound_mode", net.minecraft.network.chat.Component.translatable("handyphone.sound_mode." + new String[] {"sound", "vibrate", "silent"}[mode])));
+				}
+			}
+			while (EXPAND_KEY.consumeClick()) {
+				if (PhoneController.INSTANCE.isInUse()) {
+					PhoneController.INSTANCE.putAway();
+				} else {
+					PhoneController.INSTANCE.open(false);
+				}
+			}
+		});
+	}
+}

@@ -6,7 +6,7 @@ description: A 3D phone for every player (messages, photos, map, calls). Server 
 author: Migzu
 website: https://modrinth.com/mod/handyphone
 folia-supported: false
-softdepend: [voicechat, squaremap, AuthMe]
+softdepend: [voicechat, squaremap, BlueMap, AuthMe]
 permissions:
   handyphone.admin:
     description: Use /handyphone mute, unmute, wipe and info

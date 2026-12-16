@@ -39,9 +39,8 @@ public final class HandyPhoneFabricClient implements ClientModInitializer, Clien
 		// Na thread principal, com o jogo já montado (o PhoneController lê a pasta do jogo e as opções salvas).
 		ClientLifecycleEvents.CLIENT_STARTED.register(client -> HandyPhoneMc.init());
 		// Pacotes do servidor, na thread do cliente (o Fabric já entrega nela).
-		for (PacketType<?> type : PhonePayloads.TO_CLIENT) {
-			ClientPlayNetworking.registerGlobalReceiver(FabricNet.type(type), (packet, ctx) -> ClientNet.dispatch(packet.payload()));
-		}
+		// (Canais antigos e os dois novos, 1.8.1.)
+		FabricClientNet.init(ClientNet::dispatch);
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			HandyPhoneMc.clientTick(client);
 			DevShots.tick(client);
@@ -77,11 +76,11 @@ public final class HandyPhoneFabricClient implements ClientModInitializer, Clien
 
 	@Override
 	public boolean canSend(PacketType<?> type) {
-		return ClientPlayNetworking.canSend(FabricNet.type(type));
+		return FabricClientNet.canSend(type);
 	}
 
 	@Override
 	public void send(PhonePayloads.Payload payload) {
-		ClientPlayNetworking.send(new FabricPayload(payload));
+		FabricClientNet.send(payload);
 	}
 }

@@ -2,6 +2,8 @@ package dev.migzu.handyphone.neoforge;
 
 import dev.migzu.handyphone.net.PacketType;
 import dev.migzu.handyphone.net.PhonePayloads;
+import dev.migzu.handyphone.net.SharedChannel;
+import dev.migzu.handyphone.server.PhonePlayer;
 import dev.migzu.handyphone.server.PhoneService;
 import java.util.function.Consumer;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -29,6 +31,10 @@ public final class NeoNet {
 	public static volatile Consumer<PhonePayloads.Payload> clientReceiver = payload -> {
 	};
 
+	/** Os dois canais novos (1.8.1, {@link SharedChannel}); os antigos, um por tipo, continuam registrados (todos opcionais). */
+	public static final CustomPacketPayload.Type<NeoSharedPayload> SHARED_TO_CLIENT = new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath(PacketType.NAMESPACE, SharedChannel.TO_CLIENT_PATH));
+	public static final CustomPacketPayload.Type<NeoSharedPayload> SHARED_TO_SERVER = new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath(PacketType.NAMESPACE, SharedChannel.TO_SERVER_PATH));
+
 	private NeoNet() {
 	}
 
@@ -49,6 +55,38 @@ public final class NeoNet {
 		for (PacketType<?> type : PhonePayloads.TO_SERVER) {
 			toServer.playToServer(bind(type), codec(type), NeoNet::onServer);
 		}
+		toClient.playToClient(SHARED_TO_CLIENT, sharedCodec(true), NeoNet::onClientShared);
+		toServer.playToServer(SHARED_TO_SERVER, sharedCodec(false), NeoNet::onServerShared);
+	}
+
+	private static void onServerShared(NeoSharedPayload packet, IPayloadContext ctx) {
+		if (!(ctx.player() instanceof ServerPlayer player) || packet.payload() == null) {
+			return;
+		}
+		if (packet.payload() instanceof SharedChannel.Hello hello) {
+			// O Hello e o onJoin na thread do servidor.
+			ctx.enqueueWork(() -> {
+				PhonePlayer phone = NeoPlatform.cached(player);
+				if (PhoneService.onHello(phone, hello)) {
+					PhoneService.onJoin(phone);
+				}
+			});
+		} else {
+			PhoneService.receive(NeoPlatform.wrap(player), packet.payload());
+		}
+	}
+
+	private static void onClientShared(NeoSharedPayload packet, IPayloadContext ctx) {
+		if (packet.payload() != null) {
+			clientReceiver.accept(packet.payload());
+		}
+	}
+
+	private static StreamCodec<RegistryFriendlyByteBuf, NeoSharedPayload> sharedCodec(boolean toClient) {
+		return CustomPacketPayload.codec(
+			(NeoSharedPayload packet, RegistryFriendlyByteBuf buf) -> SharedChannel.write(new NettyPhoneBuf(buf), packet.payload()),
+			buf -> new NeoSharedPayload(SharedChannel.read(new NettyPhoneBuf(buf), toClient), toClient)
+		);
 	}
 
 	private static void onServer(NeoPayload packet, IPayloadContext ctx) {

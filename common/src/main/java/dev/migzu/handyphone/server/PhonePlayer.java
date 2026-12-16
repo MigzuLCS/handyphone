@@ -18,6 +18,14 @@ public interface PhonePlayer {
 	/** O celular deste jogador entende este pacote (tem o mod e registrou o canal)? */
 	boolean canSend(PacketType<?> type);
 
+	/**
+	 * O cliente anunciou o canal novo {@code handyphone:s2c} (1.8.1, {@link dev.migzu.handyphone.net.SharedChannel})? Então ele fala pelos
+	 * dois canais: nada vai para ele antes do Hello, e o {@code onJoin} espera o Hello. Plataformas sem os canais novos: {@code false}.
+	 */
+	default boolean usesSharedChannel() {
+		return false;
+	}
+
 	/** Envia um pacote (sem conferir {@link #canSend}). */
 	void send(PhonePayloads.Payload payload);
 

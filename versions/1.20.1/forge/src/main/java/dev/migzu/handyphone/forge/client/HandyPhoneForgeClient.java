@@ -9,6 +9,7 @@ import dev.migzu.handyphone.client.phone.PhoneHintHud;
 import dev.migzu.handyphone.client.phone.RouteBeam;
 import dev.migzu.handyphone.client.phone.RouteHud;
 import dev.migzu.handyphone.forge.ForgeNet;
+import dev.migzu.handyphone.net.SharedChannel;
 import dev.migzu.handyphone.net.PacketType;
 import dev.migzu.handyphone.net.PhonePayloads;
 import java.nio.file.Path;
@@ -30,6 +31,10 @@ import net.minecraftforge.fml.loading.FMLPaths;
  * as camadas do HUD, os eventos de tick, entrada e saída, e a rede ({@link ClientPlatform}). Igual ao {@code HandyPhoneNeoClient}.
  */
 public final class HandyPhoneForgeClient implements ClientPlatform {
+	/** O Hello do servidor nesta conexão (canais novos, 1.8.1). */
+	private static volatile SharedChannel.Hello serverHello;
+	private static boolean helloSent;
+
 	private HandyPhoneForgeClient() {
 	}
 
@@ -48,19 +53,33 @@ public final class HandyPhoneForgeClient implements ClientPlatform {
 		// Na thread principal, com o jogo já montado (o PhoneController lê a pasta do jogo e as opções salvas).
 		modBus.addListener((FMLClientSetupEvent event) -> event.enqueueWork(() -> {
 			HandyPhoneMc.init();
-			ForgeNet.clientReceiver = ClientNet::dispatch;
+			ForgeNet.clientReceiver = payload -> {
+				if (payload instanceof SharedChannel.Hello hello) {
+					serverHello = hello;
+				} else {
+					ClientNet.dispatch(payload);
+				}
+			};
 		}));
 		gameBus.addListener((TickEvent.ClientTickEvent event) -> {
 			if (event.phase == TickEvent.Phase.END) {
+				sendHelloIfReady();
 				HandyPhoneMc.clientTick(Minecraft.getInstance());
 				DevShots.tick(Minecraft.getInstance());
 			}
 		});
 		gameBus.addListener((ClientPlayerNetworkEvent.LoggingIn event) -> {
+			serverHello = null;
+			helloSent = false;
+			sendHelloIfReady();
 			HandyPhoneMc.onJoin();
 			DevShots.start();
 		});
-		gameBus.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> HandyPhoneMc.onDisconnect());
+		gameBus.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
+			serverHello = null;
+			helloSent = false;
+			HandyPhoneMc.onDisconnect();
+		});
 		// O feixe da rota, com os sinalizadores (depois das entidades de bloco), nas coordenadas relativas à câmera.
 		gameBus.addListener((RenderLevelStageEvent event) -> {
 			if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
@@ -84,14 +103,35 @@ public final class HandyPhoneForgeClient implements ClientPlatform {
 	@Override
 	public boolean canSend(PacketType<?> type) {
 		ClientPacketListener connection = Minecraft.getInstance().getConnection();
-		return connection != null && ForgeNet.canSend(connection.getConnection(), type);
+		if (connection == null) {
+			return false;
+		}
+		if (ForgeNet.sharedPresent(connection.getConnection(), false)) {
+			SharedChannel.Hello hello = serverHello;
+			return hello != null && hello.knows(type);
+		}
+		return ForgeNet.canSend(connection.getConnection(), type);
 	}
 
 	@Override
 	public void send(PhonePayloads.Payload payload) {
 		ClientPacketListener connection = Minecraft.getInstance().getConnection();
-		if (connection != null) {
+		if (connection == null) {
+			return;
+		}
+		if (ForgeNet.sharedPresent(connection.getConnection(), false)) {
+			connection.send(ForgeNet.toServerShared(payload));
+		} else {
 			connection.send(ForgeNet.toServer(payload));
+		}
+	}
+
+	/** Os dois canais (1.8.1): o Hello vai uma vez por conexão, quando o servidor tem o c2s. No 1.20.1 não há Paper: os canais antigos seguem anunciados. */
+	private static void sendHelloIfReady() {
+		ClientPacketListener connection = Minecraft.getInstance().getConnection();
+		if (connection != null && !helloSent && ForgeNet.sharedPresent(connection.getConnection(), false)) {
+			helloSent = true;
+			connection.send(ForgeNet.toServerShared(SharedChannel.localHello()));
 		}
 	}
 }

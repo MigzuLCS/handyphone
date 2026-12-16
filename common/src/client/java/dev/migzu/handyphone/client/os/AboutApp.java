@@ -25,6 +25,15 @@ final class AboutApp extends AppContent {
 	private static final float HEADER_H = 22f;
 	private final SupportersPage supporters = new SupportersPage();
 	private boolean onSupporters;
+	/** A página "Conhecer o celular" (1.8.1): a lista de capítulos do tour. */
+	private boolean onTour;
+	private float tourScroll, tourMaxScroll;
+	/** Rolagem da página principal (no Clássico ela não cabe inteira). */
+	private float mainScroll, mainMaxScroll;
+
+	boolean onTour() {
+		return onTour;
+	}
 
 	/** A página Apoiadores está aberta (para os testes). */
 	boolean onSupporters() {
@@ -38,12 +47,18 @@ final class AboutApp extends AppContent {
 	@Override
 	void opened(PhoneOS os) {
 		onSupporters = false;
+		onTour = false;
+		mainScroll = 0;
 	}
 
 	@Override
 	boolean back(PhoneOS os) {
 		if (onSupporters) {
 			onSupporters = false;
+			return true;
+		}
+		if (onTour) {
+			onTour = false;
 			return true;
 		}
 		return false;
@@ -53,12 +68,24 @@ final class AboutApp extends AppContent {
 	void scroll(PhoneOS os, float amount) {
 		if (onSupporters) {
 			supporters.scroll(os, amount);
+		} else if (onTour) {
+			float next = Math.max(0, Math.min(tourScroll - amount * SCROLL_STEP, tourMaxScroll));
+			if (Math.abs(next - tourScroll) > 0.01f) {
+				tourScroll = next;
+				os.playScrollTick();
+			}
+		} else {
+			float next = Math.max(0, Math.min(mainScroll - amount * SCROLL_STEP, mainMaxScroll));
+			if (Math.abs(next - mainScroll) > 0.01f) {
+				mainScroll = next;
+				os.playScrollTick();
+			}
 		}
 	}
 
 	@Override
 	String firstFocus() {
-		return onSupporters ? supporters.firstFocus() : null;
+		return onSupporters ? supporters.firstFocus() : onTour ? "tour:all" : null;
 	}
 
 	private static BufferedImage icon() {
@@ -83,6 +110,16 @@ final class AboutApp extends AppContent {
 			g.setClip(oldClip);
 			return;
 		}
+		if (onTour) {
+			header(g, os, x + MARGIN, y, w - 2 * MARGIN, Lang.t("handyphone.tour.title"));
+			java.awt.Shape oldClip = g.getClip();
+			g.clip(new java.awt.geom.Rectangle2D.Float(x, y + HEADER_H, w, h - HEADER_H));
+			drawTourList(g, os, x + MARGIN, y + HEADER_H + 8 - tourScroll, w - 2 * MARGIN, y + h, accent);
+			g.setClip(oldClip);
+			return;
+		}
+		float bottom = y + h;
+		y -= mainScroll;
 		float cx = x + w / 2f, ry = y + 22f;
 		BufferedImage img = icon();
 		if (img != null) {
@@ -191,6 +228,79 @@ final class AboutApp extends AppContent {
 		chev2.lineTo(chx + 2, nhy);
 		chev2.lineTo(chx - 2, nhy + 4);
 		g.draw(chev2);
+
+		// Conhecer o celular (1.8.1): a lista dos capítulos do tour.
+		float ty = ny + ROW_H + 2f + 6f;
+		boolean tourDown = hit("tour", rx, ty, rw, ROW_H + 2f, PhoneSound.LIST_ITEM, () -> {
+			onTour = true;
+			tourScroll = 0;
+		});
+		g.setColor(tourDown ? PRESSED : Color.WHITE);
+		g.fill(new RoundRectangle2D.Float(rx, ty, rw, ROW_H + 2f, 10, 10));
+		bulb(g, rx + 13f, ty + (ROW_H + 2f) / 2f, accent);
+		g.setColor(INK);
+		g.setFont(Ui.font(Font.BOLD, 8.6f));
+		Ui.text(g, fit(g, Lang.t("handyphone.tour.title"), rw - 40), rx + 23f, ty + (ROW_H + 2f) / 2f + 3f);
+		g.setColor(new Color(0xA9ABB5));
+		g.setStroke(new BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+		float thy = ty + (ROW_H + 2f) / 2f;
+		GeneralPath chev3 = new GeneralPath();
+		chev3.moveTo(chx - 2, thy - 4);
+		chev3.lineTo(chx + 2, thy);
+		chev3.lineTo(chx - 2, thy + 4);
+		g.draw(chev3);
+		mainMaxScroll = Math.max(0, ty + ROW_H + 2f + 10f + mainScroll - bottom);
+	}
+
+	/** Lâmpada pequena (a linha "Conhecer o celular"). */
+	private static void bulb(Graphics2D g, float cx, float cy, Color color) {
+		g.setColor(color);
+		g.fill(new java.awt.geom.Ellipse2D.Float(cx - 4f, cy - 6f, 8f, 8f));
+		g.fill(new RoundRectangle2D.Float(cx - 2.4f, cy + 1f, 4.8f, 3.2f, 1.2f, 1.2f));
+		g.fill(new RoundRectangle2D.Float(cx - 1.8f, cy + 4.6f, 3.6f, 1.6f, 1f, 1f));
+	}
+
+	/** "Ver tudo" e um cartão por capítulo (ícone e nome); tocar abre o tour naquele capítulo. */
+	private void drawTourList(Graphics2D g, PhoneOS os, float rx, float y, float rw, float bottom, Color accent) {
+		button(g, "tour:all", Lang.t("handyphone.tour.all"), rx, y, rw, 24, accent, () -> os.showTour(0));
+		y += 32;
+		java.util.List<String> chapters = WelcomeScreen.tourChapters(os);
+		float rowH = 30f;
+		g.setColor(Color.WHITE);
+		g.fill(new RoundRectangle2D.Float(rx, y, rw, chapters.size() * rowH, 10, 10));
+		for (int i = 0; i < chapters.size(); i++) {
+			String chapter = chapters.get(i);
+			int index = i;
+			float rowY = y + i * rowH;
+			boolean down = hit("tour:" + chapter, rx, rowY, rw, rowH, PhoneSound.LIST_ITEM, () -> os.showTour(index));
+			if (down) {
+				g.setColor(PRESSED);
+				g.fill(new RoundRectangle2D.Float(rx, rowY, rw, rowH, 10, 10));
+			}
+			if (i > 0) {
+				g.setColor(LINE);
+				g.setStroke(new BasicStroke(0.6f));
+				g.draw(new Line2D.Float(rx + 34, rowY, rx + rw - 8, rowY));
+			}
+			PhoneOS.App app = PhoneOS.appInfo(chapter.equals("home") ? "weather" : chapter);
+			if (app != null) {
+				TipCard.appIcon(g, app.id(), app.c1(), app.c2(), rx + 7, rowY + 5, 20);
+			}
+			g.setColor(INK);
+			g.setFont(Ui.font(Font.BOLD, 8.6f));
+			String name = chapter.equals("home") ? Lang.t("handyphone.tour.home") : app != null ? app.name() : chapter;
+			Ui.text(g, fit(g, name, rw - 50), rx + 34, rowY + rowH / 2f + 3f);
+			g.setColor(new Color(0xA9ABB5));
+			g.setStroke(new BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+			float chx = rx + rw - 11, chy = rowY + rowH / 2f;
+			GeneralPath chev = new GeneralPath();
+			chev.moveTo(chx - 2, chy - 4);
+			chev.lineTo(chx + 2, chy);
+			chev.lineTo(chx - 2, chy + 4);
+			g.draw(chev);
+		}
+		y += chapters.size() * rowH + 8;
+		tourMaxScroll = Math.max(0, y + tourScroll - bottom);
 	}
 
 	/** Estrela de cinco pontas (a linha das Novidades). */

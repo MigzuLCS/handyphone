@@ -434,6 +434,7 @@ public final class PhoneService {
 
 	/** O servidor está parando. */
 	public static void onServerStopping() {
+		SharedLinks.forgetAll();
 		if (instance != null) {
 			instance.location.shutdown();
 			instance.calls.shutdown();
@@ -454,6 +455,12 @@ public final class PhoneService {
 
 	/** Um jogador entrou (a conexão de jogo está pronta para receber pacotes). */
 	public static void onJoin(PhonePlayer player) {
+		if (player.usesSharedChannel()) {
+			// Canais novos (1.8.1): só depois do Hello, e uma vez por conexão (o JOIN do jogo e o Hello chamam os dois).
+			if (SharedLinks.hello(player.getUUID()) == null || !SharedLinks.markJoined(player.getUUID())) {
+				return;
+			}
+		}
 		PhoneService service = instance;
 		if (service != null && !service.locked) {
 			service.sync(player);
@@ -471,8 +478,25 @@ public final class PhoneService {
 		}
 	}
 
+	/**
+	 * Chegou o Hello de um cliente pelos canais novos (1.8.1, {@link dev.migzu.handyphone.net.SharedChannel}): guarda e, no primeiro,
+	 * responde com o do servidor. Devolve {@code true} no primeiro; então a plataforma roda o {@link #onJoin} (na thread do servidor e,
+	 * no Paper, depois do login do AuthMe).
+	 */
+	public static boolean onHello(PhonePlayer player, dev.migzu.handyphone.net.SharedChannel.Hello hello) {
+		if (!SharedLinks.accept(player.getUUID(), hello)) {
+			return false;
+		}
+		// No Paper o Hello pode chegar antes de o cliente anunciar o s2c: aí a resposta sai no anúncio (PaperEvents).
+		if (player.usesSharedChannel()) {
+			player.send(dev.migzu.handyphone.net.SharedChannel.localHello());
+		}
+		return true;
+	}
+
 	/** Um jogador saiu. */
 	public static void onDisconnect(UUID uuid) {
+		SharedLinks.forget(uuid);
 		PhoneService service = instance;
 		if (service != null) {
 			Upload upload = service.uploads.get(uuid);

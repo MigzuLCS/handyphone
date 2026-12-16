@@ -4,6 +4,7 @@ import dev.migzu.handyphone.net.PacketType;
 import dev.migzu.handyphone.net.PhonePayloads;
 import dev.migzu.handyphone.server.Msg;
 import dev.migzu.handyphone.server.PhonePlayer;
+import dev.migzu.handyphone.server.SharedLinks;
 import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.level.ServerPlayer;
@@ -28,12 +29,24 @@ final class FabricPlayer implements PhonePlayer {
 
 	@Override
 	public boolean canSend(PacketType<?> type) {
+		if (usesSharedChannel()) {
+			return SharedLinks.knows(handle.getUUID(), type);
+		}
 		return ServerPlayNetworking.canSend(handle, FabricNet.type(type));
 	}
 
 	@Override
+	public boolean usesSharedChannel() {
+		return ServerPlayNetworking.canSend(handle, FabricNet.SHARED_TO_CLIENT);
+	}
+
+	@Override
 	public void send(PhonePayloads.Payload payload) {
-		ServerPlayNetworking.send(handle, new FabricPayload(payload));
+		if (usesSharedChannel()) {
+			ServerPlayNetworking.send(handle, new FabricSharedPayload(payload, true));
+		} else if (payload.type().platformHandle() != null) {
+			ServerPlayNetworking.send(handle, new FabricPayload(payload));
+		}
 	}
 
 	@Override

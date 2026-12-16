@@ -12,8 +12,10 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import dev.migzu.handyphone.neoforge.NeoNet;
 import dev.migzu.handyphone.neoforge.NeoPayload;
+import dev.migzu.handyphone.neoforge.NeoSharedPayload;
 import dev.migzu.handyphone.net.PacketType;
 import dev.migzu.handyphone.net.PhonePayloads;
+import dev.migzu.handyphone.net.SharedChannel;
 import java.nio.file.Path;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -32,6 +34,10 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * a camada do HUD, os eventos de tick, entrada e saída, e a rede ({@link ClientPlatform}).
  */
 public final class HandyPhoneNeoClient implements ClientPlatform {
+	/** O Hello do servidor nesta conexão (canais novos, 1.8.1); só na thread do cliente. */
+	private static SharedChannel.Hello serverHello;
+	private static boolean helloSent;
+
 	private HandyPhoneNeoClient() {
 	}
 
@@ -49,17 +55,35 @@ public final class HandyPhoneNeoClient implements ClientPlatform {
 		// Na thread principal, com o jogo já montado (o PhoneController lê a pasta do jogo e as opções salvas).
 		modBus.addListener((FMLClientSetupEvent event) -> event.enqueueWork(() -> {
 			HandyPhoneMc.init();
-			NeoNet.clientReceiver = ClientNet::dispatch;
+			NeoNet.clientReceiver = payload -> {
+				if (payload instanceof SharedChannel.Hello hello) {
+					serverHello = hello;
+				} else {
+					ClientNet.dispatch(payload);
+				}
+			};
 		}));
 		gameBus.addListener((ClientTickEvent.Post event) -> {
+			// Os dois canais (1.8.1): o Hello quando o servidor tem o c2s. No 1.21.1 não há Paper: o cliente segue anunciando os canais antigos.
+			ClientPacketListener connection = Minecraft.getInstance().getConnection();
+			if (connection != null && !helloSent && connection.hasChannel(NeoNet.SHARED_TO_SERVER)) {
+				helloSent = true;
+				PacketDistributor.sendToServer(new NeoSharedPayload(SharedChannel.localHello(), false));
+			}
 			HandyPhoneMc.clientTick(Minecraft.getInstance());
 			DevShots.tick(Minecraft.getInstance());
 		});
 		gameBus.addListener((ClientPlayerNetworkEvent.LoggingIn event) -> {
+			serverHello = null;
+			helloSent = false;
 			HandyPhoneMc.onJoin();
 			DevShots.start();
 		});
-		gameBus.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> HandyPhoneMc.onDisconnect());
+		gameBus.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
+			serverHello = null;
+			helloSent = false;
+			HandyPhoneMc.onDisconnect();
+		});
 		// O feixe da rota, com os sinalizadores (depois das entidades de bloco), nas coordenadas relativas à câmera.
 		gameBus.addListener((RenderLevelStageEvent event) -> {
 			if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
@@ -83,11 +107,23 @@ public final class HandyPhoneNeoClient implements ClientPlatform {
 	@Override
 	public boolean canSend(PacketType<?> type) {
 		ClientPacketListener connection = Minecraft.getInstance().getConnection();
-		return connection != null && connection.hasChannel(NeoNet.type(type));
+		if (connection == null) {
+			return false;
+		}
+		if (connection.hasChannel(NeoNet.SHARED_TO_SERVER)) {
+			SharedChannel.Hello hello = serverHello;
+			return hello != null && hello.knows(type);
+		}
+		return connection.hasChannel(NeoNet.type(type));
 	}
 
 	@Override
 	public void send(PhonePayloads.Payload payload) {
-		PacketDistributor.sendToServer(new NeoPayload(payload));
+		ClientPacketListener connection = Minecraft.getInstance().getConnection();
+		if (connection != null && connection.hasChannel(NeoNet.SHARED_TO_SERVER)) {
+			PacketDistributor.sendToServer(new NeoSharedPayload(payload, false));
+		} else {
+			PacketDistributor.sendToServer(new NeoPayload(payload));
+		}
 	}
 }

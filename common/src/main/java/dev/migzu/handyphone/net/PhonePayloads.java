@@ -2735,8 +2735,11 @@ public final class PhonePayloads {
 		}
 	}
 
-	/** Bits de {@link MapAccess#flags}. */
-	public static final int MAP_APP_OFF = 1, MAP_NO_COORDS = 2;
+	/**
+	 * Bits de {@link MapAccess#flags}. {@link #MAP_SLOW_UPDATES} (1.8.1): o terreno vem do BlueMap, que só redesenha depois de o mundo
+	 * gravar os chunks e da fila dele (alguns minutos); o Mapa mostra uma linha discreta avisando. Celular 1.8.0 ignora o bit.
+	 */
+	public static final int MAP_APP_OFF = 1, MAP_NO_COORDS = 2, MAP_SLOW_UPDATES = 4;
 
 	/**
 	 * O que o dono do servidor permite no app Mapa (1.8, issue #7): {@link #MAP_APP_OFF} esconde o app; {@link #MAP_NO_COORDS} esconde os

@@ -13,6 +13,7 @@ import javax.sound.sampled.AudioFormat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.AbstractSoundInstance;
 import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.client.resources.sounds.TickableSoundInstance;
 import net.minecraft.client.sounds.AudioStream;
 import net.minecraft.client.sounds.SoundBufferLibrary;
 import net.minecraft.resources.Identifier;
@@ -90,7 +91,7 @@ public final class ClipAudioOut implements ClipAudio {
 	}
 
 	/** Um som de clipe tocando: o fluxo e quando o canal começou de fato. */
-	public static final class Playing extends AbstractSoundInstance {
+	public static final class Playing extends AbstractSoundInstance implements TickableSoundInstance {
 		final long fromMs;
 		final short[] pcm;
 		final int fromFrame;
@@ -98,9 +99,10 @@ public final class ClipAudioOut implements ClipAudio {
 		volatile long startNanos;
 		final AudioFormat format;
 		final boolean loop;
+		final boolean media;
 
 		Playing(short[] pcm, long fromMs) {
-			this(pcm, fromMs, FORMAT, false, mediaVolume);
+			this(pcm, fromMs, FORMAT, false, -1f);
 		}
 
 		Playing(short[] pcm, long fromMs, AudioFormat format, boolean loop, float volume) {
@@ -112,7 +114,24 @@ public final class ClipAudioOut implements ClipAudio {
 			this.fromFrame = (int) Math.min(pcm.length / 2, fromMs * 48);
 			this.relative = true;
 			this.attenuation = SoundInstance.Attenuation.NONE;
-			this.volume = volume;
+			this.media = volume < 0;
+			this.volume = media ? mediaVolume : volume;
+		}
+
+		/** Mídia (clipe, mensagem de voz): o volume de mídia do celular, relido a cada tick pelo jogo (1.8.1: as teclas da lateral
+		 * mudam o som que já está tocando). Toque deste computador: o volume fixo de quando começou. */
+		@Override
+		public float getVolume() {
+			return media ? mediaVolume : volume;
+		}
+
+		@Override
+		public boolean isStopped() {
+			return false;
+		}
+
+		@Override
+		public void tick() {
 		}
 
 		/**
@@ -206,10 +225,10 @@ public final class ClipAudioOut implements ClipAudio {
 
 	/** Toca PCM estéreo já pronto, desde o começo (mensagens de voz). */
 	private void playPcm(short[] pcm) {
-		playPcm(pcm, FORMAT, false, mediaVolume);
+		playPcm(pcm, FORMAT, false, -1f);
 	}
 
-	/** Toca PCM já pronto, no formato dado, desde o começo; {@code loop} = recomeça no fim até parar (toques). */
+	/** Toca PCM já pronto, no formato dado, desde o começo; {@code loop} = recomeça no fim até parar (toques); {@code volume} &lt; 0 = mídia. */
 	private void playPcm(short[] pcm, AudioFormat format, boolean loop, float volume) {
 		stop();
 		Object me = new Object();
@@ -222,6 +241,12 @@ public final class ClipAudioOut implements ClipAudio {
 				mc.getSoundManager().play(playing);
 			}
 		});
+	}
+
+	/** O volume que o jogo lê agora do som tocando nesta saída; -1 sem som (para os testes). */
+	public float playingVolume() {
+		Playing playing = current;
+		return playing == null ? -1f : playing.getVolume();
 	}
 
 	@Override

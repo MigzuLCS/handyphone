@@ -3,8 +3,10 @@ package dev.migzu.handyphone.paper;
 import dev.migzu.handyphone.net.ByteArrayBuf;
 import dev.migzu.handyphone.net.PacketType;
 import dev.migzu.handyphone.net.PhonePayloads;
+import dev.migzu.handyphone.net.SharedChannel;
 import dev.migzu.handyphone.server.Msg;
 import dev.migzu.handyphone.server.PhonePlayer;
+import dev.migzu.handyphone.server.SharedLinks;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -48,14 +50,27 @@ final class PaperPlayer implements PhonePlayer {
 
 	@Override
 	public boolean canSend(PacketType<?> type) {
+		if (usesSharedChannel()) {
+			return SharedLinks.knows(handle.getUniqueId(), type);
+		}
 		return channels.contains(type.id());
+	}
+
+	@Override
+	public boolean usesSharedChannel() {
+		return channels.contains(SharedChannel.TO_CLIENT_ID);
 	}
 
 	@Override
 	public void send(PhonePayloads.Payload payload) {
 		ByteArrayBuf buf = new ByteArrayBuf();
-		payload.write(buf);
-		handle.sendPluginMessage(plugin, payload.type().id(), buf.toByteArray());
+		if (usesSharedChannel()) {
+			SharedChannel.write(buf, payload);
+			handle.sendPluginMessage(plugin, SharedChannel.TO_CLIENT_ID, buf.toByteArray());
+		} else if (payload.type() != SharedChannel.Hello.TYPE) {
+			payload.write(buf);
+			handle.sendPluginMessage(plugin, payload.type().id(), buf.toByteArray());
+		}
 	}
 
 	@Override

@@ -72,6 +72,8 @@ public final class LocationService {
 		/** O que o último MapInfo disse (installed, rendered, maxZoom), para reenviar só quando muda. */
 		boolean sentInstalled, sentRendered;
 		int sentZoom = -2;
+		/** Fonte do último MapInfo ({@link MapTiles#SOURCE_SQUAREMAP}/{@link MapTiles#SOURCE_BLUEMAP}; trocar de fonte recomeça a época). */
+		int sentSource = -2;
 		/** O cliente já tem uma lista de "quem compartilha" vazia (não adianta mandar outra igual todo segundo). */
 		boolean liveEmpty = true;
 		final ArrayDeque<Long> watchToggles = new ArrayDeque<>();
@@ -96,7 +98,7 @@ public final class LocationService {
 	}
 
 	private final PhoneService owner;
-	private final MapTiles tiles;
+	private final TileSource tiles;
 	private final Map<UUID, PlayerState> states = new HashMap<>();
 	private final Map<UUID, Share> shares = new HashMap<>();
 	private final ThreadPoolExecutor diskWorker = new ThreadPoolExecutor(
@@ -106,7 +108,7 @@ public final class LocationService {
 			return thread;
 		}
 	);
-	private MapTiles activeTiles;
+	private TileSource activeTiles;
 	private LongSupplier clock = System::currentTimeMillis;
 	/** Os testes podem fingir a posição de contas simuladas; null = usa a entidade de verdade. */
 	private Function<UUID, Pos> override = uuid -> null;
@@ -114,7 +116,7 @@ public final class LocationService {
 
 	LocationService(PhoneService owner) {
 		this.owner = owner;
-		this.tiles = MapTiles.forGame(owner.server().isModLoaded("squaremap"));
+		this.tiles = MapSources.forGame(owner.server());
 		this.activeTiles = tiles;
 	}
 
@@ -210,6 +212,9 @@ public final class LocationService {
 				refreshMapInfo(player, entry.getValue());
 			}
 		}
+		if (tickCounter % MAP_RECHECK_TICKS == 0) {
+			activeTiles.releaseIdle();
+		}
 		if (tickCounter % 20 == 0) {
 			sweepShares();
 			for (Map.Entry<UUID, PlayerState> entry : List.copyOf(states.entrySet())) {
@@ -232,7 +237,8 @@ public final class LocationService {
 		MapTiles.Info info = activeTiles.info(state.dimension);
 		boolean rendered = tilesOn() && info.available();
 		int zoom = rendered ? info.maxZoom() : -1;
-		if (activeTiles.installed() != state.sentInstalled || rendered != state.sentRendered || zoom != state.sentZoom) {
+		int source = rendered ? info.source() : -1;
+		if (activeTiles.installed() != state.sentInstalled || rendered != state.sentRendered || zoom != state.sentZoom || source != state.sentSource) {
 			state.epoch++;
 			state.pending.clear();
 			state.out.clear();
@@ -245,19 +251,24 @@ public final class LocationService {
 		return config().mapTilesEnabled && config().mapEnabled;
 	}
 
-	/** O que o dono permite no app Mapa (pacote novo da 1.8; celular 1.7 não o recebe). */
-	PhonePayloads.MapAccess mapAccess() {
-		int flags = (config().mapEnabled ? 0 : PhonePayloads.MAP_APP_OFF) | (config().mapShowCoordinates ? 0 : PhonePayloads.MAP_NO_COORDS);
+	/**
+	 * O que o dono permite no app Mapa (pacote novo da 1.8; celular 1.7 não o recebe). {@code bluemap}: o terreno à vista vem do BlueMap
+	 * (1.8.1), que atualiza em minutos; o celular avisa com uma linha discreta.
+	 */
+	PhonePayloads.MapAccess mapAccess(boolean bluemap) {
+		int flags = (config().mapEnabled ? 0 : PhonePayloads.MAP_APP_OFF) | (config().mapShowCoordinates ? 0 : PhonePayloads.MAP_NO_COORDS)
+			| (bluemap ? PhonePayloads.MAP_SLOW_UPDATES : 0);
 		return new PhonePayloads.MapAccess(flags);
 	}
 
 	private void sendMapInfo(PhonePlayer player, PlayerState state) {
-		PhoneService.send(player, mapAccess());
 		MapTiles.Info info = activeTiles.info(state.dimension);
 		boolean rendered = tilesOn() && info.available();
+		PhoneService.send(player, mapAccess(rendered && info.source() == MapTiles.SOURCE_BLUEMAP));
 		state.sentInstalled = activeTiles.installed();
 		state.sentRendered = rendered;
 		state.sentZoom = rendered ? info.maxZoom() : -1;
+		state.sentSource = rendered ? info.source() : -1;
 		PhoneService.send(player, new PhonePayloads.MapInfo(
 			activeTiles.installed(), rendered, rendered ? info.maxZoom() : -1, state.dimension, state.epoch,
 			config().liveLocationEnabled, config().locationMessagesEnabled, config().maxSavedPlaces
@@ -302,7 +313,7 @@ public final class LocationService {
 		}
 		String dimension = state.dimension;
 		int epoch = state.epoch;
-		MapTiles source = activeTiles;
+		TileSource source = activeTiles.sourceFor(dimension);
 		try {
 			diskWorker.execute(() -> {
 				MapTiles.Tile tile = source.read(dimension, p.zoom(), p.x(), p.z(), p.have());
@@ -798,7 +809,7 @@ public final class LocationService {
 	// ------------------------------------------------------------------ testes e administração
 
 	/** Troca a fonte dos tiles (os testes apontam para uma pasta qualquer). */
-	public void useTiles(MapTiles replacement) {
+	public void useTiles(TileSource replacement) {
 		activeTiles = replacement != null ? replacement : tiles;
 	}
 

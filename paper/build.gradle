@@ -98,7 +98,7 @@ jar {
 // Servidor Paper de verdade para desenvolver: ./gradlew :paper:runPaperServer [-Pvoice] [-Pmap]
 // (o nome não é runServer de propósito: o ./gradlew runServer da raiz rodaria o de todos os loaders, e um runServer aqui rodaria os dois).
 // Pasta run/26.3-paper/ na raiz, modo offline, porta 25566 (o Fabric de teste usa a 25565), com o plugin recém-compilado.
-// -Pvoice baixa o Simple Voice Chat (Paper) e -Pmap o squaremap, como no Fabric.
+// -Pvoice baixa o Simple Voice Chat (Paper), -Pmap o squaremap, como no Fabric, e -Pbluemap o BlueMap (1.8.1).
 tasks.named("runServer") {
 	// A tarefa padrão do run-paper não é usada (ver acima); fica desligada para não rodar junto do runServer do Fabric.
 	enabled = false
@@ -108,8 +108,19 @@ tasks.register("runPaperServer", xyz.jpenilla.runpaper.task.RunServer) {
 	description = "Sobe um Paper ${project.paper_version} com o HandyPhone (-Pvoice, -Pmap opcionais)."
 	minecraftVersion(project.paper_version)
 	runDirectory = rootProject.layout.projectDirectory.dir("run/26.3-paper")
-	pluginJars.from(tasks.named("jar").flatMap { it.archiveFile })
+	// -Ppluginjar=<arquivo>: outro jar do plugin (ex.: o da 1.8.0). -PchannelLimit=N: limite de canais por jogador do Paper (padrão 128; só no Paper 26.x),
+	// para simular um modpack grande (issue #3).
+	pluginJars.from(project.findProperty("pluginjar") != null ? files(project.findProperty("pluginjar")) : tasks.named("jar").flatMap { it.archiveFile })
 	systemProperty("com.mojang.eula.agree", "true")
+	if (project.hasProperty("channelLimit")) {
+		systemProperty("paper.pluginMessageChannelLimit", project.property("channelLimit").toString())
+	}
+	// -PfakeChannels=N: o plugin de teste dá N canais falsos a cada jogador que entra (modpack grande simulado; no Paper 1.21.11 o limite
+	// é fixo em 128 e o -PchannelLimit não vale).
+	if (project.hasProperty("fakeChannels")) {
+		pluginJars.from(tasks.named("testPluginJar").flatMap { it.archiveFile })
+		systemProperty("handyphone.test.fakeChannels", project.property("fakeChannels").toString())
+	}
 	minHeapSize = "1G"
 	maxHeapSize = "2G"
 	args("--nogui")
@@ -118,6 +129,9 @@ tasks.register("runPaperServer", xyz.jpenilla.runpaper.task.RunServer) {
 	}
 	if (project.hasProperty("map")) {
 		downloadPlugins { modrinth("squaremap", project.paper_squaremap_version) }
+	}
+	if (project.hasProperty("bluemap")) {
+		downloadPlugins { modrinth("bluemap", project.paper_bluemap_version) }
 	}
 	def runDir = rootProject.file("run/26.3-paper")
 	doFirst {

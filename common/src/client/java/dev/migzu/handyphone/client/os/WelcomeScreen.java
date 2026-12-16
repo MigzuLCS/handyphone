@@ -45,6 +45,10 @@ final class WelcomeScreen extends AppContent {
 	private boolean news;
 	private int newsIndex;
 	private List<NewsPage> newsPages = List.of();
+	/** Mostrando o tour (1.8.1: um capítulo por app, com o que fica escondido), e em qual capítulo. */
+	private boolean tour;
+	private int tourIndex;
+	private List<String> chapters = List.of();
 
 	Page page() {
 		return page;
@@ -54,6 +58,39 @@ final class WelcomeScreen extends AppContent {
 	void reset() {
 		page = Page.HELLO;
 		news = false;
+		tour = false;
+	}
+
+	/** Os capítulos do tour: a tela inicial e os apps com dica que existem neste servidor (o scroll.in só com ele). */
+	static List<String> tourChapters(PhoneOS os) {
+		List<String> out = new ArrayList<>();
+		out.add("home");
+		for (String app : TipCard.APPS) {
+			if (os.allApps().stream().anyMatch(a -> a.id().equals(app))) {
+				out.add(app);
+			}
+		}
+		return out;
+	}
+
+	/** Abre o tour no capítulo dado. */
+	void startTour(PhoneOS os, int chapter) {
+		tour = true;
+		chapters = tourChapters(os);
+		tourIndex = Math.max(0, Math.min(chapter, chapters.size() - 1));
+	}
+
+	boolean showingTour() {
+		return tour;
+	}
+
+	/** O capítulo à vista (o id do app, ou "home"); só com {@link #showingTour()}. */
+	String tourChapter() {
+		return chapters.get(tourIndex);
+	}
+
+	List<String> tourChapters() {
+		return chapters;
 	}
 
 	/** Abre as Novidades na primeira página. */
@@ -98,6 +135,10 @@ final class WelcomeScreen extends AppContent {
 			newsIndex = Math.max(0, newsIndex - 1);
 			return true;
 		}
+		if (tour) {
+			tourIndex = Math.max(0, tourIndex - 1);
+			return true;
+		}
 		if (page.ordinal() > 0) {
 			page = Page.values()[page.ordinal() - 1];
 		}
@@ -113,6 +154,15 @@ final class WelcomeScreen extends AppContent {
 				return;
 			}
 			newsIndex = Math.max(0, next);
+			return;
+		}
+		if (tour) {
+			int next = tourIndex + delta;
+			if (next >= chapters.size()) {
+				os.finishWelcome();
+				return;
+			}
+			tourIndex = Math.max(0, next);
 			return;
 		}
 		int next = page.ordinal() + delta;
@@ -131,6 +181,10 @@ final class WelcomeScreen extends AppContent {
 		float rx = x + PAD, rw = w - 2 * PAD;
 		if (news) {
 			drawNews(g, os, x, w, top, bottom, rx, rw, accent);
+			return;
+		}
+		if (tour) {
+			drawTour(g, os, x, w, top, bottom, rx, rw, accent);
 			return;
 		}
 
@@ -211,6 +265,68 @@ final class WelcomeScreen extends AppContent {
 		}
 		String nextLabel = Lang.t(last ? "handyphone.welcome.finish" : "handyphone.welcome.next");
 		if (newsIndex == 0) {
+			button(g, "welcome:next", nextLabel, rx, by, rw, bh, accent, () -> go(os, 1));
+		} else {
+			float bw = (rw - 6) / 2f;
+			button(g, "welcome:back", Lang.t("handyphone.welcome.back"), rx, by, bw, bh, new Color(0x9096A3), () -> go(os, -1));
+			button(g, "welcome:next", nextLabel, rx + bw + 6, by, bw, bh, accent, () -> go(os, 1));
+		}
+	}
+
+	/** Um capítulo do tour: pontos, "Pular", o selo "Conhecer o celular", o ícone do app grande, o nome e os itens da dica. */
+	private void drawTour(Graphics2D g, PhoneOS os, float x, float w, float top, float bottom, float rx, float rw, Color accent) {
+		int n = chapters.size();
+		float gap = Math.min(9f, (rw - 60) / Math.max(1, n));
+		float dotsW = n * gap;
+		for (int i = 0; i < n; i++) {
+			float cx = x + (w - dotsW) / 2f + i * gap + gap / 2f;
+			boolean on = i == tourIndex;
+			g.setColor(on ? accent : new Color(0xC3C7D2));
+			float r = on ? 3f : 2.2f;
+			g.fill(new Ellipse2D.Float(cx - r, top + 12 - r, 2 * r, 2 * r));
+		}
+		boolean last = tourIndex == n - 1;
+		if (!last) {
+			g.setFont(Ui.font(Font.BOLD, 8f));
+			String skip = Lang.t("handyphone.welcome.skip");
+			float sw = Ui.textWidth(g, skip) + 12;
+			boolean down = hit("welcome:skip", rx + rw - sw, top + 3, sw, 18, PhoneSound.BUTTON, os::finishWelcome);
+			g.setColor(down ? INK : MUTED);
+			Ui.text(g, skip, rx + rw - sw + 6, top + 15);
+		}
+		String chapter = tourChapter();
+		float cy = top + 30;
+		g.setColor(accent);
+		g.setFont(Ui.font(Font.BOLD, 8f));
+		Ui.text(g, fit(g, Lang.t("handyphone.tour.title"), rw), rx, cy + 8);
+
+		// O ícone grande do app (a tela inicial usa o do Clima: tocar no relógio o abre).
+		float icon = 60f, iy = cy + 22;
+		PhoneOS.App app = PhoneOS.appInfo(chapter.equals("home") ? "weather" : chapter);
+		if (app != null) {
+			TipCard.appIcon(g, app.id(), app.c1(), app.c2(), rx + (rw - icon) / 2f, iy, icon);
+		}
+		float ty = iy + icon + 22;
+		g.setColor(INK);
+		g.setFont(Ui.font(Font.BOLD, 14f));
+		String name = chapter.equals("home") ? Lang.t("handyphone.tour.home") : app != null ? app.name() : chapter;
+		Ui.centered(g, fit(g, name, rw), rx + rw / 2f, ty);
+		ty += 16;
+		g.setFont(Ui.font(Font.PLAIN, 10f));
+		for (String item : TipCard.items(chapter)) {
+			List<String> lines = wrap(g, item, rw - 14);
+			g.setColor(accent);
+			g.fill(new Ellipse2D.Float(rx + 1, ty + 5f, 5f, 5f));
+			g.setColor(INK);
+			for (String line : lines) {
+				Ui.text(g, line, rx + 12, ty + 10);
+				ty += 13.6f;
+			}
+			ty += 8;
+		}
+		float bh = 24f, by = bottom - bh - 8;
+		String nextLabel = Lang.t(last ? "handyphone.welcome.finish" : "handyphone.welcome.next");
+		if (tourIndex == 0) {
 			button(g, "welcome:next", nextLabel, rx, by, rw, bh, accent, () -> go(os, 1));
 		} else {
 			float bw = (rw - 6) / 2f;

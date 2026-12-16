@@ -327,6 +327,21 @@ final class MapApp extends AppContent {
 			Ui.text(g, fit(g, note, pw - 10), x + 11, noteY + 9);
 		}
 
+		// BlueMap (1.8.1): o terreno chega com alguns minutos de atraso. Uma linha discreta no pé do mapa, como a atribuição de um mapa
+		// de celular (fundo claro translúcido, texto cinza pequeno); some com o cartão de um ponto aberto, que ocupa o mesmo lugar.
+		if (data.mapSlowUpdates && data.map.rendered && selected == null) {
+			String slow = Lang.t("handyphone.map.note.slow_updates");
+			g.setFont(Ui.font(Font.PLAIN, 6.6f));
+			float pw = Math.min(w - 12, Ui.textWidth(g, slow) + 10), ph = 11, px = x + 6, py = my + mh - ph - 5;
+			Composite old = g.getComposite();
+			g.setComposite(AlphaComposite.SrcOver.derive(0.82f));
+			g.setColor(Color.WHITE);
+			g.fill(new RoundRectangle2D.Float(px, py, pw, ph, ph, ph));
+			g.setComposite(old);
+			g.setColor(MUTED);
+			Ui.text(g, fit(g, slow, pw - 8), px + 5, py + 7.9f);
+		}
+
 		// Botões de zoom e centralizar.
 		float bx = x + w - 24, by = my + 8;
 		// SCALES vai do mais perto (índice 0) ao mais longe: "+" aproxima (índice menor), "-" afasta.

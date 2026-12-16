@@ -5,6 +5,7 @@ import dev.migzu.handyphone.net.PhonePayloads;
 import dev.migzu.handyphone.server.Msg;
 import dev.migzu.handyphone.server.ForgeCommands;
 import dev.migzu.handyphone.server.PhonePlayer;
+import dev.migzu.handyphone.server.SharedLinks;
 import java.util.UUID;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -28,12 +29,24 @@ final class ForgePlayer implements PhonePlayer {
 
 	@Override
 	public boolean canSend(PacketType<?> type) {
+		if (usesSharedChannel()) {
+			return SharedLinks.knows(handle.getUUID(), type);
+		}
 		return ForgeNet.canSend(handle.connection.connection, type);
 	}
 
 	@Override
+	public boolean usesSharedChannel() {
+		return ForgeNet.sharedPresent(handle.connection.connection, true);
+	}
+
+	@Override
 	public void send(PhonePayloads.Payload payload) {
-		handle.connection.send(ForgeNet.toClient(payload));
+		if (usesSharedChannel()) {
+			handle.connection.send(ForgeNet.toClientShared(payload));
+		} else if (payload.type().platformHandle() != null) {
+			handle.connection.send(ForgeNet.toClient(payload));
+		}
 	}
 
 	@Override

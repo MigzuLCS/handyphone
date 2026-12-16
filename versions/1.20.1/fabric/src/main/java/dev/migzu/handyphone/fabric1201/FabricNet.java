@@ -3,6 +3,8 @@ package dev.migzu.handyphone.fabric1201;
 import dev.migzu.handyphone.HandyPhoneCore;
 import dev.migzu.handyphone.net.PacketType;
 import dev.migzu.handyphone.net.PhonePayloads;
+import dev.migzu.handyphone.net.SharedChannel;
+import dev.migzu.handyphone.server.PhonePlayer;
 import dev.migzu.handyphone.server.PhoneService;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -18,6 +20,10 @@ import net.minecraft.server.level.ServerPlayer;
  * {@link PhoneService#receive}, que o põe na fila da thread do servidor; ilegível ou com bytes sobrando desconecta, como o jogo faz no Fabric novo.
  */
 public final class FabricNet {
+	/** Os dois canais novos (1.8.1, {@link SharedChannel}); os antigos, um por tipo, continuam registrados. */
+	public static final ResourceLocation SHARED_TO_CLIENT = new ResourceLocation(PacketType.NAMESPACE, SharedChannel.TO_CLIENT_PATH);
+	public static final ResourceLocation SHARED_TO_SERVER = new ResourceLocation(PacketType.NAMESPACE, SharedChannel.TO_SERVER_PATH);
+
 	private FabricNet() {
 	}
 
@@ -41,6 +47,44 @@ public final class FabricNet {
 		for (PacketType<?> type : PhonePayloads.TO_SERVER) {
 			ServerPlayNetworking.registerGlobalReceiver(id(type), (server, player, handler, buf, sender) -> onServer(type, player, buf));
 		}
+		ServerPlayNetworking.registerGlobalReceiver(SHARED_TO_SERVER, (server, player, handler, buf, sender) -> onServerShared(player, buf));
+	}
+
+	private static void onServerShared(ServerPlayer player, FriendlyByteBuf buf) {
+		PhonePayloads.Payload payload;
+		try {
+			payload = readShared(buf, false);
+		} catch (RuntimeException e) {
+			HandyPhoneCore.LOGGER.warn("HandyPhone: {} sent an invalid {} packet ({}); disconnecting", player.getGameProfile().getName(), SharedChannel.TO_SERVER_ID, e.getMessage());
+			player.getServer().execute(() -> player.connection.disconnect(Component.translatable("multiplayer.disconnect.invalid_packet")));
+			return;
+		}
+		if (payload instanceof SharedChannel.Hello hello) {
+			player.getServer().execute(() -> {
+				PhonePlayer phone = FabricPlatform.cached(player);
+				if (PhoneService.onHello(phone, hello)) {
+					PhoneService.onJoin(phone);
+				}
+			});
+		} else if (payload != null) {
+			PhoneService.receive(FabricPlatform.wrap(player), payload);
+		}
+	}
+
+	/** Lê um quadro dos canais novos inteiro ({@code null} = tipo que este jar não conhece); bytes sobrando são erro. */
+	public static PhonePayloads.Payload readShared(FriendlyByteBuf buf, boolean toClient) {
+		PhonePayloads.Payload payload = SharedChannel.read(new NettyPhoneBuf(buf), toClient);
+		if (buf.readableBytes() != 0) {
+			throw new IllegalStateException("Packet was larger than I expected, found " + buf.readableBytes() + " bytes extra");
+		}
+		return payload;
+	}
+
+	/** Os bytes de um quadro dos canais novos. */
+	public static FriendlyByteBuf writeShared(PhonePayloads.Payload payload) {
+		FriendlyByteBuf buf = PacketByteBufs.create();
+		SharedChannel.write(new NettyPhoneBuf(buf), payload);
+		return buf;
 	}
 
 	private static void onServer(PacketType<?> type, ServerPlayer player, FriendlyByteBuf buf) {

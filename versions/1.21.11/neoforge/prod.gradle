@@ -12,7 +12,11 @@ def mcVersion = project.neo12111_minecraft_version
 def installerUrl = "https://maven.neoforged.net/releases/net/neoforged/neoforge/${neoVersion}/neoforge-${neoVersion}-installer.jar"
 def installerFile = layout.buildDirectory.file("prod/neoforge-${neoVersion}-installer.jar").get().asFile
 def serverDir = rootProject.file("run/1.21.11-neoforge-prod-server")
-def clientDir = rootProject.file("run/1.21.11-neoforge-prod")
+// -Pprodrun=pasta e -Pprodname=Nome: outro jogador, noutra pasta. -Pmodjar=<arquivo>: outro jar do HandyPhone (ex.: o da 1.8.0).
+// -Pjoin=<endereço:porta>: entra noutro servidor (sem valor, o de produção do NeoForge, 25572).
+def clientDir = rootProject.file("run/" + (project.findProperty("prodrun") ?: "1.21.11-neoforge-prod"))
+def prodName = (project.findProperty("prodname") ?: "Prod").toString()
+def prodModJar = project.findProperty("modjar")
 def modJar = tasks.named("jar").flatMap { it.archiveFile }
 def java21 = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
 def joinProd = providers.gradleProperty("join").isPresent()
@@ -56,7 +60,8 @@ def placeMods = { File dir, List<String> notations ->
 	mods.mkdirs()
 	mods.listFiles()?.each { it.delete() }
 	if (!noMod) {
-		java.nio.file.Files.copy(modJar.get().asFile.toPath(), new File(mods, modJar.get().asFile.name).toPath())
+		def jar = prodModJar != null ? file(prodModJar) : modJar.get().asFile
+		java.nio.file.Files.copy(jar.toPath(), new File(mods, jar.name).toPath())
 	}
 	notations.each { n ->
 		def jar = modrinthJar(n)
@@ -146,9 +151,9 @@ tasks.register("prodClient", Exec) {
 		def sep = File.pathSeparator
 		def vars = [
 			natives_directory: natives.path, launcher_name: "handyphone-prod", launcher_version: "1", classpath: classpath.join(sep),
-			library_directory: libDir.path, classpath_separator: sep, version_name: neoId, auth_player_name: "Prod",
+			library_directory: libDir.path, classpath_separator: sep, version_name: neoId, auth_player_name: prodName,
 			game_directory: clientDir.path, assets_root: assets.getProperty("assets_root"), assets_index_name: assets.getProperty("asset_index"),
-			auth_uuid: UUID.nameUUIDFromBytes("OfflinePlayer:Prod".getBytes("UTF-8")).toString().replace("-", ""), auth_access_token: "0",
+			auth_uuid: UUID.nameUUIDFromBytes(("OfflinePlayer:" + prodName).getBytes("UTF-8")).toString().replace("-", ""), auth_access_token: "0",
 			clientid: "0", auth_xuid: "0", user_type: "legacy", version_type: "release"
 		]
 		def expand = { String s -> s.replaceAll(/\$\{(\w+)\}/) { all, k -> vars.containsKey(k) ? java.util.regex.Matcher.quoteReplacement(vars[k]) : all } }
@@ -166,7 +171,8 @@ tasks.register("prodClient", Exec) {
 		def jvm = ["-Xmx4G"] + flatten(vanilla.arguments.jvm) + flatten(neo.arguments.jvm)
 		def game = flatten(vanilla.arguments.game) + flatten(neo.arguments.game)
 		if (joinProd) {
-			game += ["--quickPlayMultiplayer", "127.0.0.1:25572"]
+			def target = providers.gradleProperty("join").get()
+			game += ["--quickPlayMultiplayer", target.contains(":") ? target : "127.0.0.1:25572"]
 		}
 		def mods = []
 		if (withVoice) mods << "maven.modrinth:simple-voice-chat:${project.neo12111_voicechat_version}"

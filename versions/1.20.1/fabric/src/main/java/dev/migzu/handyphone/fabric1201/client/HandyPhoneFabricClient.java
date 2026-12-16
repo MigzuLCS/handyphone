@@ -11,6 +11,7 @@ import dev.migzu.handyphone.client.phone.RouteHud;
 import dev.migzu.handyphone.fabric1201.FabricNet;
 import dev.migzu.handyphone.net.PacketType;
 import dev.migzu.handyphone.net.PhonePayloads;
+import dev.migzu.handyphone.net.SharedChannel;
 import java.nio.file.Path;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -29,6 +30,9 @@ import net.minecraft.client.renderer.MultiBufferSource;
  * tecla, o HUD, o feixe da rota, os eventos de tick, entrada e saída e a rede ({@link ClientPlatform}).
  */
 public final class HandyPhoneFabricClient implements ClientModInitializer, ClientPlatform {
+	/** O Hello do servidor nesta conexão (canais novos, 1.8.1); só na thread do cliente. */
+	private static volatile SharedChannel.Hello serverHello;
+
 	@Override
 	public void onInitializeClient() {
 		// O mais cedo possível: o jogo pode desenhar (e os mixins tocarem no celular) antes de terminar de subir.
@@ -51,11 +55,37 @@ public final class HandyPhoneFabricClient implements ClientModInitializer, Clien
 				client.execute(() -> ClientNet.dispatch(payload));
 			});
 		}
+		// Os dois canais (1.8.1, SharedChannel). No 1.20.1 não há Paper: o cliente segue anunciando os canais antigos também (sem limite a
+		// fugir); o s2c só deixa um servidor 1.8.1 falar por ele.
+		ClientPlayNetworking.registerGlobalReceiver(FabricNet.SHARED_TO_CLIENT, (client, handler, buf, sender) -> {
+			PhonePayloads.Payload payload;
+			try {
+				payload = FabricNet.readShared(buf, true);
+			} catch (RuntimeException e) {
+				HandyPhoneCore.LOGGER.warn("HandyPhone: the server sent an invalid {} packet ({})", SharedChannel.TO_CLIENT_ID, e.getMessage());
+				return;
+			}
+			if (payload == null) {
+				return;
+			}
+			client.execute(() -> {
+				if (payload instanceof SharedChannel.Hello hello) {
+					serverHello = hello;
+				} else {
+					ClientNet.dispatch(payload);
+				}
+			});
+		});
+		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> serverHello = null);
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			HandyPhoneMc.clientTick(client);
 			DevShots.tick(client);
 		});
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+			serverHello = null;
+			if (ClientPlayNetworking.canSend(FabricNet.SHARED_TO_SERVER)) {
+				ClientPlayNetworking.send(FabricNet.SHARED_TO_SERVER, FabricNet.writeShared(SharedChannel.localHello()));
+			}
 			HandyPhoneMc.onJoin();
 			DevShots.start();
 		});
@@ -86,11 +116,19 @@ public final class HandyPhoneFabricClient implements ClientModInitializer, Clien
 
 	@Override
 	public boolean canSend(PacketType<?> type) {
+		if (ClientPlayNetworking.canSend(FabricNet.SHARED_TO_SERVER)) {
+			SharedChannel.Hello hello = serverHello;
+			return hello != null && hello.knows(type);
+		}
 		return ClientPlayNetworking.canSend(FabricNet.id(type));
 	}
 
 	@Override
 	public void send(PhonePayloads.Payload payload) {
-		ClientPlayNetworking.send(FabricNet.id(payload.type()), FabricNet.write(payload));
+		if (ClientPlayNetworking.canSend(FabricNet.SHARED_TO_SERVER)) {
+			ClientPlayNetworking.send(FabricNet.SHARED_TO_SERVER, FabricNet.writeShared(payload));
+		} else {
+			ClientPlayNetworking.send(FabricNet.id(payload.type()), FabricNet.write(payload));
+		}
 	}
 }

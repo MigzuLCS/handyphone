@@ -4,6 +4,7 @@ import dev.migzu.handyphone.HandyPhoneCore;
 import dev.migzu.handyphone.net.ByteArrayBuf;
 import dev.migzu.handyphone.net.PacketType;
 import dev.migzu.handyphone.net.PhonePayloads;
+import dev.migzu.handyphone.net.SharedChannel;
 import dev.migzu.handyphone.server.PhoneService;
 import java.util.HashMap;
 import java.util.Map;
@@ -34,6 +35,9 @@ final class PaperNet implements PluginMessageListener {
 			incoming.put(type.id(), type);
 			messenger.registerIncomingPluginChannel(plugin, type.id(), this);
 		}
+		// Os dois canais (1.8.1, issue #3): o cliente 1.8.1 anuncia só o s2c, e o Paper conta cada canal anunciado (teto de 128).
+		messenger.registerOutgoingPluginChannel(plugin, SharedChannel.TO_CLIENT_ID);
+		messenger.registerIncomingPluginChannel(plugin, SharedChannel.TO_SERVER_ID, this);
 	}
 
 	void unregister() {
@@ -48,14 +52,15 @@ final class PaperNet implements PluginMessageListener {
 	 */
 	@Override
 	public void onPluginMessageReceived(String channel, Player player, byte[] message) {
+		boolean shared = SharedChannel.TO_SERVER_ID.equals(channel);
 		PacketType<?> type = incoming.get(channel);
-		if (type == null) {
+		if (type == null && !shared) {
 			return;
 		}
 		PhonePayloads.Payload payload;
 		try {
 			ByteArrayBuf buf = new ByteArrayBuf(message);
-			payload = type.read(buf);
+			payload = shared ? SharedChannel.read(buf, false) : type.read(buf);
 			if (buf.readableBytes() != 0) {
 				throw new IllegalStateException("Packet was larger than I expected, found " + buf.readableBytes() + " bytes extra");
 			}
@@ -64,7 +69,18 @@ final class PaperNet implements PluginMessageListener {
 			player.kick(Component.translatable("multiplayer.disconnect.invalid_packet", "Invalid packet"));
 			return;
 		}
-		if (!player.isOnline() || !AuthGate.ok(player)) {
+		if (payload == null || !player.isOnline()) {
+			// Tipo de um celular mais novo que este plugin: descartado.
+			return;
+		}
+		if (payload instanceof SharedChannel.Hello hello) {
+			// Antes do AuthMe também: só guarda as contagens e responde; o onJoin continua esperando o login.
+			if (PhoneService.onHello(plugin.platform().cached(player), hello)) {
+				plugin.events().helloReceived(player);
+			}
+			return;
+		}
+		if (!AuthGate.ok(player)) {
 			// Sem login no AuthMe (1.7.0): nada do celular dele vale ainda.
 			return;
 		}

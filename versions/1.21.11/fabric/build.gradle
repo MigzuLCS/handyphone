@@ -159,13 +159,16 @@ dependencies {
 }
 
 def prodLoader = providers.gradleProperty("prodloader").getOrElse(project.fabric12111_loader_version)
+// -Pmodjar=<arquivo>: o prodServer/prodClient usam outro jar do HandyPhone (ex.: o da 1.8.0) no lugar do remapJar (teste de versões cruzadas).
+def prodModJar = project.findProperty("modjar")
 
 tasks.register("prodServer", net.fabricmc.loom.task.prod.ServerProductionRunTask) {
 	group = "fabric"
 	loaderVersion = prodLoader
 	minecraftVersion = project.fabric12111_minecraft_version
 	installerVersion = "1.1.2"
-	mods.from(tasks.named("remapJar"))
+	// setFrom: o Loom já põe o remapJar sozinho; com os dois, o Fabric Loader fica com a versão mais nova.
+	mods.setFrom(prodModJar != null ? files(prodModJar) : tasks.named("remapJar"))
 	mods.from(configurations.prodMods)
 	mods.from(configurations.prodServerMods)
 	runDir = rootProject.layout.projectDirectory.dir("run/1.21.11-fabric-prod-server")
@@ -176,13 +179,16 @@ tasks.register("prodClient", net.fabricmc.loom.task.prod.ClientProductionRunTask
 	group = "fabric"
 	minecraftVersion = project.fabric12111_minecraft_version
 	// -Pnomod: o mesmo cliente sem o HandyPhone (quem entra num servidor com o mod sem tê-lo instalado).
-	if (!project.hasProperty("nomod")) {
-		mods.from(tasks.named("remapJar"))
+	if (project.hasProperty("nomod")) {
+		mods.setFrom()
+	} else {
+		mods.setFrom(prodModJar != null ? files(prodModJar) : tasks.named("remapJar"))
 	}
 	mods.from(configurations.prodMods)
 	mods.from(configurations.prodClientMods)
-	runDir = rootProject.layout.projectDirectory.dir("run/1.21.11-fabric-prod")
-	programArgs.addAll("--username", "Prod")
+	// -Pprodname=Nome e -Pprodrun=pasta: outro jogador, noutra pasta (dois clientes de produção ao mesmo tempo).
+	runDir = rootProject.layout.projectDirectory.dir("run/" + (project.findProperty("prodrun") ?: "1.21.11-fabric-prod"))
+	programArgs.addAll("--username", (project.findProperty("prodname") ?: "Prod").toString())
 	programArgs.addAll(joinArgs)
 }
 

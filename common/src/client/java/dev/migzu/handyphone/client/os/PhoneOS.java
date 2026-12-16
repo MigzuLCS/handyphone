@@ -78,6 +78,16 @@ public final class PhoneOS {
 		new App("gallery", "handyphone.app.gallery", new Color(0xFF8A80), new Color(0xD81B60), true)
 	);
 
+	/** O app com este id (cores e nome), mesmo fora da tela inicial; null se não existe. */
+	static App appInfo(String id) {
+		for (App a : ALL_APPS) {
+			if (a.id().equals(id)) {
+				return a;
+			}
+		}
+		return null;
+	}
+
 	/** Todos os apps disponíveis (em todas as páginas da tela inicial). */
 	private List<App> allApps = visibleApps(false, false, true);
 	/** A página da tela inicial à vista. */
@@ -518,8 +528,8 @@ public final class PhoneOS {
 		playSound(awake ? PhoneSound.SCREEN_ON : PhoneSound.SCREEN_OFF);
 		if (!awake) {
 			releasePointer();
-			if (welcomeOpen && welcome.showingNews()) {
-				// As Novidades não esperam a próxima puxada: guardou, acabou (nunca aparecem duas vezes).
+			if (welcomeOpen && (welcome.showingNews() || welcome.showingTour())) {
+				// As Novidades e o tour não esperam a próxima puxada: guardou, acabou (nunca aparecem duas vezes).
 				welcomeOpen = false;
 			}
 		} else if (content() != null) {
@@ -530,6 +540,9 @@ public final class PhoneOS {
 				showWelcome();
 			} else if (!NEWS_VERSION.equals(settings.newsSeen())) {
 				showNews();
+			} else if (!settings.tourOffered()) {
+				// Quem já usava o mod (1.8.1): a oferta do tour uma vez, numa puxada depois das Novidades.
+				offerTour();
 			}
 		}
 		dirty = true;
@@ -572,11 +585,77 @@ public final class PhoneOS {
 	void finishWelcome() {
 		shortcutKeys().cancelCapture();
 		welcomeOpen = false;
-		if (!welcome.showingNews()) {
+		boolean wizard = !welcome.showingNews() && !welcome.showingTour();
+		if (wizard) {
 			changeSettings(s -> s.setWelcomeDone(true));
 		}
 		playSound(PhoneSound.APP_CLOSE);
 		dirty = true;
+		if (wizard && !settings.tourOffered()) {
+			offerTour();
+		}
+	}
+
+	// ------------------------------------------------------------------ tour e dicas de primeira vez (1.8.1)
+
+	/** Pergunta uma vez se o jogador quer conhecer o celular (ao fim das boas-vindas, ou uma puxada depois de atualizar). */
+	void offerTour() {
+		if (modal != null || callScreenVisible()) {
+			return;
+		}
+		changeSettings(s -> s.setTourOffered(true));
+		modal = new ConfirmDialog(Lang.t("handyphone.tour.offer.title"), Lang.t("handyphone.tour.offer.text"), Lang.t("handyphone.tour.offer.yes"),
+			false, null, () -> showTour(0), () -> { }).noLabel(Lang.t("handyphone.tour.offer.no"));
+		dirty = true;
+	}
+
+	/** Abre o tour no capítulo dado (pela oferta, ou pelo app Sobre, quantas vezes o jogador quiser). */
+	void showTour(int chapter) {
+		welcome.reset();
+		welcome.startTour(this, chapter);
+		welcomeOpen = true;
+		changeSettings(s -> s.setTourOffered(true));
+		releasePointer();
+		dirty = true;
+	}
+
+	/** O app que acabou de abrir e ainda pode ganhar a dica de primeira vez (mostrada quando a abertura termina). */
+	private String pendingTip;
+
+	private void queueTip(String appId) {
+		boolean want = welcomeEnabled && settings.controlsHint() && !settings.tipSeen(appId) && TipCard.APPS.contains(appId)
+			&& !TipCard.items(appId).isEmpty();
+		pendingTip = want ? appId : null;
+	}
+
+	/** Mostra a dica pendente quando o app terminou de abrir e nada está por cima; saiu do app antes, perdeu a vez (e volta na próxima). */
+	private void stepTip() {
+		String id = pendingTip;
+		if (id == null) {
+			return;
+		}
+		if (!id.equals(openAppId())) {
+			pendingTip = null;
+			return;
+		}
+		if (!awake || appOpen.value < 0.97 || modal != null || callScreenVisible() || welcomeOpen) {
+			return;
+		}
+		pendingTip = null;
+		App app = apps.get(openApp);
+		changeSettings(s -> s.setTipSeen(id));
+		modal = new TipCard(id, app.c1(), app.c2(), () -> { });
+		dirty = true;
+	}
+
+	/** A janela aberta agora (para os testes); null sem janela. */
+	ConfirmDialog modalShown() {
+		return modal;
+	}
+
+	/** A dica aberta agora (para os testes); null sem dica. */
+	TipCard tipShown() {
+		return modal instanceof TipCard t ? t : null;
 	}
 
 	/**
@@ -717,6 +796,9 @@ public final class PhoneOS {
 				homeFocus = "icon:" + appId;
 				focusTrail.removeIf(e -> e.getKey() == content);
 				seenApp(appId);
+				if (changing) {
+					queueTip(appId);
+				}
 				if (content != null) {
 					content.opened(this);
 				}
@@ -1103,6 +1185,12 @@ public final class PhoneOS {
 		settings.setSeasonal(s.seasonal());
 		settings.setWelcomeDone(s.welcomeDone());
 		settings.setNewsSeen(s.newsSeen());
+		settings.setTourOffered(s.tourOffered());
+		for (String app : TipCard.APPS) {
+			if (s.tipSeen(app)) {
+				settings.setTipSeen(app);
+			}
+		}
 		settings.setHudIcons(s.hudIcons());
 		for (int type = 0; type < 4; type++) {
 			settings.setHudShows(type, s.hudShows(type));
@@ -1325,6 +1413,7 @@ public final class PhoneOS {
 			dirty = true;
 		}
 		publishBadges();
+		stepTip();
 		stepCountdown();
 		stepRecording();
 		stepClip();
@@ -1500,6 +1589,7 @@ public final class PhoneOS {
 		infoAsked.clear();
 		data.mapAppOff = false;
 		data.mapNoCoords = false;
+		data.mapSlowUpdates = false;
 		syncCoordsHidden();
 		clearFeed();
 		clearWeather();
@@ -1515,6 +1605,8 @@ public final class PhoneOS {
 	public void applyMapAccess(int flags) {
 		boolean off = (flags & PhonePayloads.MAP_APP_OFF) != 0;
 		data.mapNoCoords = (flags & PhonePayloads.MAP_NO_COORDS) != 0;
+		data.mapSlowUpdates = (flags & PhonePayloads.MAP_SLOW_UPDATES) != 0;
+		dirty = true;
 		if (off != data.mapAppOff) {
 			data.mapAppOff = off;
 			updateApps();
@@ -3383,6 +3475,14 @@ public final class PhoneOS {
 		dirty = true;
 	}
 
+	/**
+	 * Depois de a ação de uma janela rodar: mostra a próxima imagem do computador que ficou esperando atrás dela (uma dica ou a
+	 * oferta do tour abrem sozinhas; sem isso a imagem arrastada com elas abertas ficava presa na fila).
+	 */
+	void afterModal() {
+		showNextImport();
+	}
+
 	/** Cancela a janela aberta, como o botão "Cancelar" (e o "voltar") fazem. */
 	public void cancelModal() {
 		ConfirmDialog m = modal;
@@ -3391,6 +3491,7 @@ public final class PhoneOS {
 		if (m != null) {
 			m.cancel();
 		}
+		showNextImport();
 	}
 
 	/** Confirma a janela aberta, como o botão de confirmar faz (para os testes). */
@@ -3401,6 +3502,7 @@ public final class PhoneOS {
 		if (m != null) {
 			m.confirm();
 		}
+		showNextImport();
 	}
 
 	/** O título da janela de confirmação aberta, ou null (para os testes). */

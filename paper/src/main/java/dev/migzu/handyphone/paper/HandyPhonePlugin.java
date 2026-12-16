@@ -70,4 +70,8 @@ public final class HandyPhonePlugin extends JavaPlugin {
 	PaperPlatform platform() {
 		return platform;
 	}
+
+	PaperEvents events() {
+		return events;
+	}
 }

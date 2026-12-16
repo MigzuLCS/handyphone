@@ -114,6 +114,10 @@ dependencies {
 	if (project.hasProperty("map")) {
 		runtimeOnly "maven.modrinth:squaremap:${project.neo_squaremap_version}"
 	}
+	// BlueMap (1.8.1; lido por reflexão): -Pbluemap. Na primeira vez ele pede accept-download: true no config/bluemap/core.conf.
+	if (project.hasProperty("bluemap")) {
+		runtimeOnly "maven.modrinth:bluemap:${project.neo_bluemap_version}"
+	}
 	// -Pshaders: Iris e Sodium do NeoForge 1.21.1 (o pacote de shader fica em run/1.21.1-neoforge/shaderpacks, ligado no run/1.21.1-neoforge/config/iris.properties;
 	// tecla K liga e desliga).
 	if (project.hasProperty("shaders")) {

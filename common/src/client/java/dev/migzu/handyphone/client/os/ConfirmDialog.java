@@ -13,8 +13,10 @@ import java.util.List;
  * (cancelar e confirmar). Serve para o que tem consequência e não deve acontecer por um toque sem querer:
  * bloquear um número, sair de um grupo, enviar para a galeria uma imagem vinda do computador.
  */
-final class ConfirmDialog extends AppContent {
+class ConfirmDialog extends AppContent {
 	private final String title, message, yesLabel;
+	/** O texto do botão de recusar; null = "Cancelar". */
+	private String noLabel;
 	private final boolean danger;
 	private final BufferedImage preview;
 	private final Runnable onYes, onNo;
@@ -27,6 +29,12 @@ final class ConfirmDialog extends AppContent {
 		this.preview = preview;
 		this.onYes = onYes;
 		this.onNo = onNo;
+	}
+
+	/** Troca o texto do botão de recusar (a oferta do tour: "Agora não"). */
+	ConfirmDialog noLabel(String label) {
+		this.noLabel = label;
+		return this;
 	}
 
 	String title() {
@@ -83,13 +91,15 @@ final class ConfirmDialog extends AppContent {
 			Ui.text(g, line, cx + pad, ty - 2.5f);
 		}
 		float by = cy + ch - pad - 24, half = (cw - 2 * pad - 6) / 2f;
-		button(g, "no", Lang.t("handyphone.cancel"), cx + pad, by, half, 24, new Color(0x8E8E98), () -> {
+		button(g, "no", noLabel != null ? noLabel : Lang.t("handyphone.cancel"), cx + pad, by, half, 24, new Color(0x8E8E98), () -> {
 			os.closeModal();
 			onNo.run();
+			os.afterModal();
 		});
 		button(g, "yes", yesLabel, cx + pad + half + 6, by, half, 24, danger ? new Color(0xD14336) : accent, () -> {
 			os.closeModal();
 			onYes.run();
+			os.afterModal();
 		});
 	}
 }

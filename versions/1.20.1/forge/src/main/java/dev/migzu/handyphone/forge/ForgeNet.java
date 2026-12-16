@@ -3,6 +3,8 @@ package dev.migzu.handyphone.forge;
 import dev.migzu.handyphone.HandyPhoneCore;
 import dev.migzu.handyphone.net.PacketType;
 import dev.migzu.handyphone.net.PhonePayloads;
+import dev.migzu.handyphone.net.SharedChannel;
+import dev.migzu.handyphone.server.PhonePlayer;
 import dev.migzu.handyphone.server.PhoneService;
 import io.netty.buffer.Unpooled;
 import java.util.function.Consumer;
@@ -33,6 +35,12 @@ public final class ForgeNet {
 	public static volatile Consumer<PhonePayloads.Payload> clientReceiver = payload -> {
 	};
 
+	/** Os dois canais novos (1.8.1, {@link SharedChannel}); os antigos, um por tipo, continuam registrados. */
+	public static final ResourceLocation SHARED_TO_CLIENT = new ResourceLocation(PacketType.NAMESPACE, SharedChannel.TO_CLIENT_PATH);
+	public static final ResourceLocation SHARED_TO_SERVER = new ResourceLocation(PacketType.NAMESPACE, SharedChannel.TO_SERVER_PATH);
+	private static EventNetworkChannel sharedToClient;
+	private static EventNetworkChannel sharedToServer;
+
 	private ForgeNet() {
 	}
 
@@ -52,15 +60,31 @@ public final class ForgeNet {
 				}
 			});
 		}
+		sharedToClient = channel(SHARED_TO_CLIENT);
+		sharedToClient.addListener((NetworkEvent event) -> {
+			if (event instanceof NetworkEvent.ServerCustomPayloadEvent) {
+				onClientShared(event);
+			}
+		});
+		sharedToServer = channel(SHARED_TO_SERVER);
+		sharedToServer.addListener((NetworkEvent event) -> {
+			if (event instanceof NetworkEvent.ClientCustomPayloadEvent) {
+				onServerShared(event);
+			}
+		});
 	}
 
-	private static EventNetworkChannel channel(PacketType<?> type) {
-		ResourceLocation id = new ResourceLocation(PacketType.NAMESPACE, type.path());
-		EventNetworkChannel channel = NetworkRegistry.ChannelBuilder.named(id)
+	private static EventNetworkChannel channel(ResourceLocation id) {
+		return NetworkRegistry.ChannelBuilder.named(id)
 			.networkProtocolVersion(() -> VERSION)
 			.clientAcceptedVersions(version -> true)
 			.serverAcceptedVersions(version -> true)
 			.eventNetworkChannel();
+	}
+
+	private static EventNetworkChannel channel(PacketType<?> type) {
+		ResourceLocation id = new ResourceLocation(PacketType.NAMESPACE, type.path());
+		EventNetworkChannel channel = channel(id);
 		type.setPlatformHandle(new Handle(id, channel));
 		return channel;
 	}
@@ -72,6 +96,76 @@ public final class ForgeNet {
 	/** O outro lado da conexão tem o canal deste pacote (o cliente com o mod, ou o servidor com o mod). */
 	public static boolean canSend(Connection connection, PacketType<?> type) {
 		return handle(type).channel().isRemotePresent(connection);
+	}
+
+	/** O outro lado tem os canais novos (o servidor ou o cliente 1.8.1+). */
+	public static boolean sharedPresent(Connection connection, boolean toClient) {
+		return (toClient ? sharedToClient : sharedToServer).isRemotePresent(connection);
+	}
+
+	static ClientboundCustomPayloadPacket toClientShared(PhonePayloads.Payload payload) {
+		return new ClientboundCustomPayloadPacket(SHARED_TO_CLIENT, writeShared(payload));
+	}
+
+	public static ServerboundCustomPayloadPacket toServerShared(PhonePayloads.Payload payload) {
+		return new ServerboundCustomPayloadPacket(SHARED_TO_SERVER, writeShared(payload));
+	}
+
+	private static FriendlyByteBuf writeShared(PhonePayloads.Payload payload) {
+		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+		SharedChannel.write(new NettyPhoneBuf(buf), payload);
+		return buf;
+	}
+
+	/** Um quadro dos canais novos inteiro ({@code null} = tipo que este jar não conhece); bytes sobrando são erro. */
+	private static PhonePayloads.Payload readShared(FriendlyByteBuf buf, boolean toClient) {
+		PhonePayloads.Payload payload = SharedChannel.read(new NettyPhoneBuf(buf), toClient);
+		if (buf.readableBytes() != 0) {
+			throw new IllegalStateException("Packet was larger than I expected, found " + buf.readableBytes() + " bytes extra");
+		}
+		return payload;
+	}
+
+	private static void onServerShared(NetworkEvent event) {
+		NetworkEvent.Context ctx = event.getSource().get();
+		ctx.setPacketHandled(true);
+		ServerPlayer player = ctx.getSender();
+		if (player == null) {
+			return;
+		}
+		PhonePayloads.Payload payload;
+		try {
+			payload = readShared(event.getPayload(), false);
+		} catch (RuntimeException e) {
+			HandyPhoneCore.LOGGER.warn("HandyPhone: {} sent an invalid {} packet ({}); disconnecting", player.getGameProfile().getName(), SharedChannel.TO_SERVER_ID, e.getMessage());
+			ctx.enqueueWork(() -> player.connection.disconnect(Component.translatable("multiplayer.disconnect.invalid_packet")));
+			return;
+		}
+		if (payload instanceof SharedChannel.Hello hello) {
+			ctx.enqueueWork(() -> {
+				PhonePlayer phone = ForgePlatform.cached(player);
+				if (PhoneService.onHello(phone, hello)) {
+					PhoneService.onJoin(phone);
+				}
+			});
+		} else if (payload != null) {
+			PhoneService.receive(ForgePlatform.wrap(player), payload);
+		}
+	}
+
+	private static void onClientShared(NetworkEvent event) {
+		NetworkEvent.Context ctx = event.getSource().get();
+		ctx.setPacketHandled(true);
+		PhonePayloads.Payload payload;
+		try {
+			payload = readShared(event.getPayload(), true);
+		} catch (RuntimeException e) {
+			HandyPhoneCore.LOGGER.warn("HandyPhone: the server sent an invalid {} packet ({})", SharedChannel.TO_CLIENT_ID, e.getMessage());
+			return;
+		}
+		if (payload != null) {
+			ctx.enqueueWork(() -> clientReceiver.accept(payload));
+		}
 	}
 
 	static ClientboundCustomPayloadPacket toClient(PhonePayloads.Payload payload) {
