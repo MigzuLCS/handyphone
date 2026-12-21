@@ -1,0 +1,185 @@
+plugins {
+	id 'java-library'
+	id 'xyz.jpenilla.run-paper' version '3.1.0'
+}
+
+// O plugin Paper para o Minecraft 26.4 (1.8.2), para servidores com jogadores no Fabric 26.4.
+// NÃO é cópia: compila as MESMAS fontes do paper/ (paper/src/main) e do common/src/main, só contra a paper-api 26.4 (Java 25, como o 26.3).
+// O plugin.yml é o mesmo, com api-version '26.4'. Jar: build/libs/handyphone-<versão>-paper-26.4.jar.
+// Em dezembro de 2026 o Paper 26.4 só tem builds ALPHA. -PpaperMc=26.4.1 sobe o runPaperServer no Paper 26.4.1 (protocolo diferente do 26.4:
+// o cliente Fabric 26.4 não entra; serve para ver o plugin subir).
+layout.buildDirectory = rootProject.layout.projectDirectory.dir("build/paper26.4")
+
+def commonDir = rootProject.file("common")
+def paperDir = rootProject.file("paper")
+
+java {
+	toolchain.languageVersion = JavaLanguageVersion.of(25)
+}
+
+repositories {
+	mavenCentral()
+	maven { url = "https://repo.papermc.io/repository/maven-public/" }
+	exclusiveContent {
+		forRepository { maven { url = "https://maven.maxhenkel.de/repository/public" } }
+		filter { includeGroup "de.maxhenkel.voicechat" }
+	}
+	exclusiveContent {
+		forRepository { maven { url = "https://api.modrinth.com/maven" } }
+		filter { includeGroup "maven.modrinth" }
+	}
+}
+
+sourceSets {
+	main {
+		java.srcDirs = [new File(paperDir, "src/main/java"), new File(commonDir, "src/main/java")]
+		resources.srcDirs = [new File(paperDir, "src/main/resources"), new File(commonDir, "src/main/resources")]
+	}
+	testPlugin {
+		java.srcDirs = [new File(paperDir, "src/testplugin/java")]
+		resources.srcDirs = [new File(paperDir, "src/testplugin/resources")]
+		compileClasspath += main.output + main.compileClasspath
+		runtimeClasspath += main.output + main.runtimeClasspath
+	}
+}
+
+dependencies {
+	compileOnly "io.papermc.paper:paper-api:${project.paper264_api_version}"
+	compileOnly "com.google.code.gson:gson:${project.gson_version}"
+	compileOnly "org.slf4j:slf4j-api:${project.slf4j_version}"
+	compileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+	compileOnly "xyz.jpenilla:squaremap-api:${project.squaremap_api_version}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+	it.options.encoding = "UTF-8"
+}
+
+base {
+	archivesName = "handyphone-paper"
+}
+
+processResources {
+	def version = project.version
+	def apiVersion = project.paper264_version
+	inputs.property "version", version
+	inputs.property "apiVersion", apiVersion
+	filesMatching("plugin.yml") {
+		expand "version": version, "apiVersion": apiVersion
+	}
+}
+
+processTestPluginResources {
+	def apiVersion = project.paper264_version
+	inputs.property "apiVersion", apiVersion
+	filesMatching("plugin.yml") {
+		expand "apiVersion": apiVersion
+	}
+}
+
+jar {
+	archiveFileName = "handyphone-${project.version}-paper-${project.paper264_version}.jar"
+	destinationDirectory = rootProject.layout.projectDirectory.dir("build/libs")
+	from(rootProject.file("LICENSE")) {
+		rename { "LICENSE_handyphone" }
+	}
+}
+
+// ./gradlew :paper26.4:runPaperServer [-Pvoice] [-Pbluemap] [-PpaperMc=26.4.1]: pasta run/26.4-paper/, offline, porta 25574.
+tasks.named("runServer") {
+	enabled = false
+}
+tasks.register("runPaperServer", xyz.jpenilla.runpaper.task.RunServer) {
+	group = "run paper"
+	description = "Sobe um Paper ${project.paper264_version} com o HandyPhone (-Pvoice, -Pbluemap opcionais)."
+	minecraftVersion(project.findProperty("paperMc") ?: project.paper264_version)
+	runDirectory = rootProject.layout.projectDirectory.dir("run/26.4-paper")
+	// -Ppluginjar=<arquivo>: outro jar do plugin (ex.: o da 1.8.0). -PchannelLimit=N: limite de canais por jogador do Paper (padrão 128; só no Paper 26.x),
+	// para simular um modpack grande (issue #3).
+	pluginJars.from(project.findProperty("pluginjar") != null ? files(project.findProperty("pluginjar")) : tasks.named("jar").flatMap { it.archiveFile })
+	systemProperty("com.mojang.eula.agree", "true")
+	if (project.hasProperty("channelLimit")) {
+		systemProperty("paper.pluginMessageChannelLimit", project.property("channelLimit").toString())
+	}
+	// -PfakeChannels=N: o plugin de teste dá N canais falsos a cada jogador que entra (modpack grande simulado; no Paper 26.4 o limite
+	// é fixo em 128 e o -PchannelLimit não vale).
+	if (project.hasProperty("fakeChannels")) {
+		pluginJars.from(tasks.named("testPluginJar").flatMap { it.archiveFile })
+		systemProperty("handyphone.test.fakeChannels", project.property("fakeChannels").toString())
+	}
+	minHeapSize = "1G"
+	maxHeapSize = "2G"
+	args("--nogui")
+	if (project.hasProperty("voice")) {
+		downloadPlugins { modrinth("simple-voice-chat", project.paper264_voicechat_version) }
+	}
+	// Sem squaremap para o Paper 26.4 (dezembro de 2026): o Mapa usa o BlueMap (-Pbluemap) ou mostra a grade.
+	if (project.hasProperty("bluemap")) {
+		downloadPlugins { modrinth("bluemap", project.paper_bluemap_version) }
+	}
+	def runDir = rootProject.file("run/26.4-paper")
+	doFirst {
+		runDir.mkdirs()
+		def props = new File(runDir, "server.properties")
+		if (!props.exists()) {
+			props.text = ["online-mode=false", "white-list=false", "server-port=25574", "query.port=25574", "motd=HandyPhone Paper 26.4 dev", "enforce-secure-profile=false", "spawn-protection=0", "view-distance=8",
+				"enable-rcon=true", "rcon.port=25584", "rcon.password=handyphone-dev", "server-ip=127.0.0.1"].join(System.lineSeparator()) + System.lineSeparator()
+		}
+	}
+}
+
+// Teste contra um Paper 26.4 de verdade: ./gradlew :fabric26.4:runClientGameTest -Ppaper (o mesmo PhonePaperTest do fabric26.3, porta 25577; sem -Pmap).
+// Monta build/paper-test-26.4/server, como o :paper:preparePaperTest.
+tasks.register("testPluginJar", Jar) {
+	archiveBaseName = "handyphone-paper-test"
+	destinationDirectory = rootProject.layout.projectDirectory.dir("build/paper-test-26.4")
+	from(sourceSets.testPlugin.output)
+}
+
+tasks.register("preparePaperTest") {
+	group = "verification"
+	description = "Monta build/paper-test-26.4/server (Paper 26.4 + HandyPhone + plugin de teste) para o PhonePaperTest do fabric26.4."
+	dependsOn("jar", "testPluginJar")
+	def paperUrl = project.paper264_server_url
+	def paperSha = project.paper264_server_sha256
+	def baseDir = rootProject.layout.projectDirectory.dir("build/paper-test-26.4").asFile
+	def pluginJar = tasks.named("jar").flatMap { it.archiveFile }
+	def testJar = tasks.named("testPluginJar").flatMap { it.archiveFile }
+	def withVoice = project.hasProperty("voice")
+	def voiceUrl = project.paper264_voicechat_url
+	inputs.files(pluginJar, testJar)
+	outputs.upToDateWhen { false }
+	doLast {
+		def sha256 = { File file ->
+			def digest = java.security.MessageDigest.getInstance("SHA-256")
+			file.withInputStream { input ->
+				byte[] buffer = new byte[65536]
+				int n
+				while ((n = input.read(buffer)) > 0) { digest.update(buffer, 0, n) }
+			}
+			digest.digest().collect { String.format("%02x", it) }.join()
+		}
+		def download = { String url, File target, String sha ->
+			if (target.exists() && (sha == null || sha256(target) == sha)) { return }
+			target.parentFile.mkdirs()
+			def tmp = new File(target.parentFile, target.name + ".part")
+			new URL(url).withInputStream { input -> tmp.withOutputStream { out -> out << input } }
+			if (sha != null && sha256(tmp) != sha) { tmp.delete(); throw new GradleException("SHA-256 diferente em ${url}") }
+			java.nio.file.Files.move(tmp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+		}
+		def server = new File(baseDir, "server")
+		def plugins = new File(server, "plugins")
+		plugins.mkdirs()
+		download(paperUrl, new File(baseDir, "paper.jar"), paperSha)
+		plugins.listFiles()?.findAll { it.name.endsWith(".jar") }?.each { it.delete() }
+		java.nio.file.Files.copy(pluginJar.get().asFile.toPath(), new File(plugins, "HandyPhone.jar").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+		java.nio.file.Files.copy(testJar.get().asFile.toPath(), new File(plugins, "HandyPhoneTest.jar").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+		if (withVoice) { download(voiceUrl, new File(plugins, "voicechat.jar"), null) }
+		new File(server, "eula.txt").text = "eula=true" + System.lineSeparator()
+		def props = new File(server, "server.properties")
+		props.text = ["online-mode=false", "white-list=false", "server-port=25577", "query.port=25577", "motd=HandyPhone Paper 26.4 test", "enforce-secure-profile=false", "spawn-protection=0",
+			"view-distance=6", "simulation-distance=4", "gamemode=survival", "pause-when-empty-seconds=-1", "level-type=minecraft:flat", "generate-structures=false",
+			"spawn-monsters=false", "spawn-animals=false"].join(System.lineSeparator()) + System.lineSeparator()
+	}
+}

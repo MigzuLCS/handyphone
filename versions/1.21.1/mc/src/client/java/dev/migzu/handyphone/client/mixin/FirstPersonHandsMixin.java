@@ -61,6 +61,7 @@ public abstract class FirstPersonHandsMixin {
 		// Selfie (frente 3): do outro lado da tela o celular fica sem braço.
 		boolean mirrored = PhoneHandRenderer.mirrorProgress() >= 0.5f;
 		poseStack.pushPose();
+		long probe = dev.migzu.handyphone.client.os.OpenProbe.begin();
 		PhoneHandRenderer.render(
 			poseStack,
 			buffers,
@@ -74,6 +75,7 @@ public abstract class FirstPersonHandsMixin {
 			(armStack, armHeight) -> this.renderPlayerArm(armStack, buffers, light, armHeight, 0.0F, arm)
 		);
 		poseStack.popPose();
+		dev.migzu.handyphone.client.os.OpenProbe.end("hand", probe);
 		ci.cancel();
 	}
 }

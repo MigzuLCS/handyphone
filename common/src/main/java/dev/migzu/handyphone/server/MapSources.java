@@ -14,9 +14,9 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
- * As duas fontes do app Mapa, escolhidas por dimensão pela opção {@code mapSource} (1.8.1, decisão do Migzu): {@code auto} (o padrão)
- * usa <b>o BlueMap primeiro</b> e cai para o squaremap quando o BlueMap não tem tiles para aquela dimensão (não renderizou, guarda em
- * banco SQL, outra pasta); {@code bluemap} e {@code squaremap} usam só aquela.
+ * As duas fontes do app Mapa, escolhidas por dimensão pela opção {@code mapSource}: {@code auto} (o padrão) usa <b>o squaremap
+ * primeiro</b> (1.8.2, decisão do Migzu: é melhor para o jeito como o Mapa é usado; na 1.8.1 era o BlueMap) e cai para o BlueMap quando o
+ * squaremap não tem tiles para aquela dimensão; {@code bluemap} e {@code squaremap} usam só aquela.
  */
 public final class MapSources implements TileSource {
 	/** Id de mapa do BlueMap ({@code maps/<id>.conf}): letras, dígitos, {@code _} e {@code -}. */
@@ -75,6 +75,11 @@ public final class MapSources implements TileSource {
 			case "squaremap":
 				return squaremap;
 			default:
+				// O squaremap sem tiles da dimensão (não instalado, não renderizou) cede ao BlueMap; sem nenhum dos dois, segue o squaremap
+				// (o aviso "sem mapa" do celular é o dele).
+				if (squaremap.info(dimension).available()) {
+					return squaremap;
+				}
 				return bluemap.info(dimension).available() ? bluemap : squaremap;
 		}
 	}
@@ -112,7 +117,8 @@ public final class MapSources implements TileSource {
 		squaremap.releaseIdle();
 		bluemap.releaseIdle();
 		// Uma vez, quando o BlueMap fica pronto: o log diz ao dono qual mapa vale para o mundo principal (sem esperar alguém abrir o Mapa).
-		if (!announced && !"squaremap".equals(mode()) && bluemap.installed()) {
+		if (!announced && !"squaremap".equals(mode()) && bluemap.installed()
+			&& ("bluemap".equals(mode()) || !squaremap.info("minecraft:overworld").available())) {
 			announced = true;
 			bluemap.info("minecraft:overworld");
 		}

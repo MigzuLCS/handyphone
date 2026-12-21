@@ -60,7 +60,8 @@ final class VideoCallShots {
 	}
 
 	static boolean wanted() {
-		return "vc".equals(System.getProperty("hpdev.shots", ""));
+		String role = System.getProperty("hpdev.shots", "");
+		return role.equals("vc") || role.equals("open");
 	}
 
 	/** Fora de um mundo (título ou a tela de acessibilidade da primeira abertura), com tudo carregado: cria o mundo plano (uma vez). */
@@ -85,6 +86,10 @@ final class VideoCallShots {
 	/** Entrou no mundo: monta o roteiro. */
 	static void start() {
 		STEPS.clear();
+		if ("open".equals(System.getProperty("hpdev.shots", ""))) {
+			openProbe();
+			return;
+		}
 		PhoneController ctrl = PhoneController.INSTANCE;
 		PhoneOS os = ctrl.os;
 		tag = shaders() ? "shader" : "plain";
@@ -196,6 +201,22 @@ final class VideoCallShots {
 			server(mc, s -> VoiceStatus.resetForTests());
 			log("vc done, frames sent: " + sentCount);
 		});
+		step(40, Minecraft::stop);
+		index = 0;
+		countdown = STEPS.get(0).waitTicks();
+	}
+
+	/** 1.8.2 ({@code -Pshots=open}): mede a primeira puxada do celular e as seguintes ({@code OpenProbe}, resumo no log) e fecha o jogo. */
+	private static void openProbe() {
+		PhoneController ctrl = PhoneController.INSTANCE;
+		dev.migzu.handyphone.client.os.OpenProbe.enable();
+		step(300, mc -> mc.options.pauseOnLostFocus = false);
+		for (int i = 0; i < 3; i++) {
+			step(i == 0 ? 1 : 60, mc -> ctrl.open(false));
+			step(100, mc -> ctrl.putAway());
+		}
+		step(20, mc -> ctrl.open(true));
+		step(100, mc -> ctrl.putAway());
 		step(40, Minecraft::stop);
 		index = 0;
 		countdown = STEPS.get(0).waitTicks();

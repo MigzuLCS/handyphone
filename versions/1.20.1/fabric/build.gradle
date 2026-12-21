@@ -59,7 +59,7 @@ def joinArgs = providers.gradleProperty("join").isPresent() ? ["--quickPlayMulti
 // celular na mão, apps, temas, F5; cam: só a câmera no mundo local "New World" (sem servidor); dev (-Pcall=<número>): câmera, Galeria, Mapa,
 // rota, F5 e ligação; vc: a videochamada num mundo plano criado na hora, com a Bia falsa no servidor integrado (1.8). No runClient2 a Bia segura o celular e atende. Dê op ao Dev pelo RCON antes. Capturas em run/1.20.1-fabric*/screenshots/fb*.png.
 def shotsAsked = providers.gradleProperty("shots")
-def shotsRole = shotsAsked.isPresent() ? (shotsAsked.get() in ["cam", "dev", "vc"] ? shotsAsked.get() : "hand") : ""
+def shotsRole = shotsAsked.isPresent() ? (shotsAsked.get() in ["cam", "dev", "vc", "open"] ? shotsAsked.get() : "hand") : ""
 
 loom {
 	runs {
@@ -68,7 +68,7 @@ loom {
 			programArgs "--username", "Dev"
 			if (shotsRole == "cam") {
 				programArgs "--quickPlaySingleplayer", "New World"
-			} else if (shotsRole == "vc") {
+			} else if (shotsRole == "vc" || shotsRole == "open") {
 				// Videochamada (1.8): o roteiro cria um mundo plano novo e liga para uma conta falsa (sem servidor nem segundo cliente).
 			} else {
 				programArgs(*joinArgs)

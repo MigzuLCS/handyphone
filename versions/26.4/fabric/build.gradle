@@ -285,7 +285,26 @@ if (project.hasProperty("vcperf")) {
 	}
 }
 
-// Sem o teste contra o Paper (-Ppaper): não existe Paper 26.4 (dezembro de 2026).
+// Paper 26.4 (1.8.2): ./gradlew :fabric26.4:runClientGameTest -Ppaper [-Pvoice] roda SÓ o PhonePaperTest contra um Paper 26.4 de verdade,
+// montado pelo :paper26.4:preparePaperTest (como no fabric26.3). Sem squaremap para o Paper 26.4: o -Pmap não põe nada.
+tasks.named("processGametestResources") {
+	inputs.property "paper", project.hasProperty("paper")
+	if (project.hasProperty("paper") && !project.hasProperty("perf") && !project.hasProperty("showcase")) {
+		doLast {
+			def modJson = new File(destinationDir, "fabric.mod.json")
+			modJson.text = modJson.text.replaceAll(/(?s)"fabric-client-gametest": \[.*?\]/,
+				'"fabric-client-gametest": ["dev.migzu.handyphone.test.PhonePaperTest"]')
+		}
+	}
+}
+if (project.hasProperty("paper")) {
+	tasks.matching { it.name == "runClientGameTest" }.configureEach {
+		dependsOn(":paper26.4:preparePaperTest")
+		systemProperty "handyphone.paper.dir", rootProject.file("build/paper-test-26.4").absolutePath
+		systemProperty "handyphone.paper.voice", String.valueOf(project.hasProperty("voice"))
+		systemProperty "handyphone.paper.map", "false"
+	}
+}
 
 // Gravação das cenas da página do mod (vídeos curtos em primeira pessoa): ./gradlew runClientGameTest -Pshowcase -Pshaders -Pmap -Pvoice
 // roda SÓ o ShowcaseTest (que tira uma captura por tick em build/showcase/<cena>/) e liga o modo de gravação (propriedade handyphone.showcase,
@@ -370,6 +389,11 @@ jar {
 //   ./gradlew :fabric26.4:prodServer [-Pvoice] [-Pbluemap]   (pasta run/26.4-fabric-prod-server/, porta 25574 como a do de teste)
 //   ./gradlew :fabric26.4:prodClient [-Pvoice] [-Pjoin] [-Pnomod] [-Pshaders] [-Pprodname=Nome] [-Pprodrun=pasta]
 //     (pasta run/26.4-fabric-prod/ ou run/<prodrun>/; -Pnomod = sem o HandyPhone)
+//   -Pmc2641 (1.8.2): o MESMO jar do mod (compilado para 26.4) no Minecraft 26.4.1, com a Fabric API do 26.4.1; servidor em run/26.4.1-fabric-prod-server/
+//     (o mundo do 26.4 não é convertido) e cliente em run/26.4.1-<prodrun ou fabric-prod>/.
+def prodMc = project.hasProperty("mc2641") ? "26.4.1" : project.fabric264_minecraft_version
+def prodApi = project.hasProperty("mc2641") ? "0.170.0+26.4.1" : project.fabric264_api_version
+def prodRunPrefix = project.hasProperty("mc2641") ? "26.4.1-" : "26.4-"
 configurations {
 	prodMods { transitive = false }
 	prodClientMods { transitive = false }
@@ -377,9 +401,9 @@ configurations {
 	prodServerMods { transitive = false }
 }
 dependencies {
-	prodMods "net.fabricmc.fabric-api:fabric-api:${project.fabric264_api_version}"
+	prodMods "net.fabricmc.fabric-api:fabric-api:${prodApi}"
 	if (project.hasProperty("voice")) {
-		prodMods "maven.modrinth:simple-voice-chat:${project.fabric264_voicechat_version}"
+		prodMods "maven.modrinth:simple-voice-chat:${project.hasProperty("mc2641") ? "fabric-2.6.28+26.4.1" : project.fabric264_voicechat_version}"
 	}
 	if (project.hasProperty("bluemap")) {
 		prodServerMods "maven.modrinth:bluemap:${project.fabric264_bluemap_version}"
@@ -392,22 +416,22 @@ dependencies {
 tasks.register("prodServer", net.fabricmc.loom.task.prod.ServerProductionRunTask) {
 	group = "fabric"
 	loaderVersion = project.fabric264_loader_version
-	minecraftVersion = project.fabric264_minecraft_version
+	minecraftVersion = prodMc
 	installerVersion = "1.1.2"
 	mods.setFrom(tasks.named("jar"), configurations.prodMods, configurations.prodServerMods)
-	runDir = rootProject.layout.projectDirectory.dir("run/26.4-fabric-prod-server")
+	runDir = rootProject.layout.projectDirectory.dir("run/" + prodRunPrefix + "fabric-prod-server")
 	programArgs.add("--nogui")
 }
 tasks.register("prodClient", net.fabricmc.loom.task.prod.ClientProductionRunTask) {
 	group = "fabric"
-	minecraftVersion = project.fabric264_minecraft_version
+	minecraftVersion = prodMc
 	// O Loom já põe o jar do projeto nos mods sozinho: setFrom troca a lista inteira (senão o -Pnomod continuaria com o HandyPhone).
 	mods.setFrom(configurations.prodMods)
 	if (!project.hasProperty("nomod")) {
 		mods.from(tasks.named("jar"))
 	}
 	mods.from(configurations.prodClientMods)
-	runDir = rootProject.layout.projectDirectory.dir("run/" + (project.findProperty("prodrun") ?: "26.4-fabric-prod"))
+	runDir = rootProject.layout.projectDirectory.dir("run/" + (project.hasProperty("mc2641") ? "26.4.1-" + (project.findProperty("prodrun") ?: "fabric-prod").toString().replaceFirst(/^26\.4-/, "") : (project.findProperty("prodrun") ?: "26.4-fabric-prod")))
 	programArgs.addAll("--username", (project.findProperty("prodname") ?: "Prod").toString())
 	programArgs.addAll(joinArgs)
 }

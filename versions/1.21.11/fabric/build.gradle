@@ -322,6 +322,15 @@ tasks.named("processGametestResources") {
 				'"fabric-client-gametest": ["dev.migzu.handyphone.test.PhonePaperTest"]')
 		}
 	}
+	// -Ptests=PhoneOpenProbeTest,PhonePullTest roda só os testes de jogo citados (como no fabric26.3; desde a 1.8.2).
+	inputs.property "tests", project.findProperty("tests") ?: ""
+	if (project.hasProperty("tests") && !project.hasProperty("paper")) {
+		def names = project.property("tests").toString().split(",").collect { '"dev.migzu.handyphone.test.' + it.trim() + '"' }.join(", ")
+		doLast {
+			def modJson = new File(destinationDir, "fabric.mod.json")
+			modJson.text = modJson.text.replaceAll(/(?s)"fabric-client-gametest": \[.*?\]/, '"fabric-client-gametest": [' + names + ']')
+		}
+	}
 }
 if (project.hasProperty("paper")) {
 	tasks.matching { it.name == "runClientGameTest" }.configureEach {

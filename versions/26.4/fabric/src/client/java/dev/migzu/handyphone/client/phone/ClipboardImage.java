@@ -16,14 +16,16 @@ import org.lwjgl.system.MemoryUtil;
  */
 final class ClipboardImage {
 	/** Maior imagem aceita da área de transferência, igual ao limite de arquivo importado. */
-	private static final int MAX_BYTES = 32 * 1024 * 1024;
+	static final int MAX_BYTES = 32 * 1024 * 1024;
+	/** Devolvido por {@link #read()} quando há imagem, mas acima de {@link #MAX_BYTES} (comparar por identidade). */
+	static final byte[] TOO_BIG = new byte[0];
 	/** GIF primeiro: um programa que oferece o GIF e um PNG do primeiro quadro perderia a animação (1.6, GIF vira clipe). */
 	private static final String[] PREFERRED = {"image/gif", "image/png", "image/jpeg", "image/bmp"};
 
 	private ClipboardImage() {
 	}
 
-	/** Os bytes da imagem copiada (arquivo PNG, JPEG, BMP ou GIF), ou null se a área de transferência não tem imagem. */
+	/** Os bytes da imagem copiada (arquivo PNG, JPEG, BMP ou GIF), {@link #TOO_BIG} se passa do limite, ou null se a área de transferência não tem imagem. */
 	static byte[] read() {
 		List<String> mimes = mimeTypes();
 		String chosen = null;
@@ -37,6 +39,16 @@ final class ClipboardImage {
 			for (String mime : mimes) {
 				if (mime.startsWith("image/")) {
 					chosen = mime;
+					break;
+				}
+			}
+		}
+		// O SDL 3.4 do Windows devolve a lista VAZIA quando a imagem foi copiada por outro programa, mas entrega os dados se perguntado
+		// pelo formato (medido em 2026-12-20 com o SDL3.dll do jogo: lista [], image/bmp presente). Sem imagem na lista, pergunta um a um.
+		if (chosen == null) {
+			for (String preferred : PREFERRED) {
+				if (SDLClipboard.SDL_HasClipboardData(preferred)) {
+					chosen = preferred;
 					break;
 				}
 			}
@@ -64,7 +76,11 @@ final class ClipboardImage {
 		}
 		try {
 			ByteBuffer view = data.duplicate();
-			if (view.remaining() < 8 || view.remaining() > MAX_BYTES) {
+			if (view.remaining() > MAX_BYTES) {
+				HandyPhone.LOGGER.warn("Clipboard image too large: {} bytes as {} (max {})", view.remaining(), chosen, MAX_BYTES);
+				return TOO_BIG;
+			}
+			if (view.remaining() < 8) {
 				return null;
 			}
 			byte[] bytes = new byte[view.remaining()];

@@ -51,6 +51,8 @@ final class MapApp extends AppContent {
 	/** Unidades da face por bloco, do mais perto ao mais longe. */
 	private static final float[] SCALES = {2f, 1f, 0.5f, 0.25f, 0.125f};
 	private static final Color WATER = new Color(0xDCE4EA), GRID = new Color(0xC6D0DA), RED = new Color(0xE5392E), TEAL = new Color(0x1F9E89);
+	/** A cor da rota (linha tracejada, feixe e chip). */
+	private static final Color ROUTE = new Color(0x1E88E5);
 
 	private View view = View.MAP;
 	private View nameBack = View.MAP;
@@ -307,6 +309,25 @@ final class MapApp extends AppContent {
 			Ui.text(g, text, x + 19, noteY + 9.8f);
 			noteY += 18;
 		}
+		// 1.8.2: rota ativa = um chip azul com a distância e um X; tocar tira a rota (antes só dava marcando outro ponto onde se estava).
+		PhoneData.Route route = data.route;
+		if (route != null && pickFor < 0) {
+			// Destino sem posição conhecida: sem distância, como o HUD (RouteHud).
+			String distance = route.known ? Geo.distanceFrom(self, route.dimension, route.x, route.z) : "";
+			String text = distance.isEmpty() ? Lang.t("handyphone.map.route_chip_active") : Lang.t("handyphone.map.route_chip", distance);
+			g.setFont(Ui.font(Font.BOLD, 7.4f));
+			float pw = Math.min(w - 40, Ui.textWidth(g, text) + 28);
+			boolean down = hit("routeclear", x + 6, noteY, pw, 14, PhoneSound.BUTTON, os::cancelRoute);
+			g.setColor(down ? Ui.shade(ROUTE, 0.8f) : ROUTE);
+			g.fill(new RoundRectangle2D.Float(x + 6, noteY, pw, 14, 14, 14));
+			g.setColor(Color.WHITE);
+			Ui.text(g, fit(g, text, pw - 26), x + 12, noteY + 9.8f);
+			float xx = x + 6 + pw - 11, xy = noteY + 7;
+			g.setStroke(new BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+			g.draw(new Line2D.Float(xx - 2.6f, xy - 2.6f, xx + 2.6f, xy + 2.6f));
+			g.draw(new Line2D.Float(xx + 2.6f, xy - 2.6f, xx - 2.6f, xy + 2.6f));
+			noteY += 18;
+		}
 		String note = null;
 		if (!data.map.received) {
 			note = Lang.t("handyphone.map.note.no_server");
@@ -481,6 +502,8 @@ final class MapApp extends AppContent {
 			float tx = sx(route.x + 0.5, cx, scale), ty = sz(route.z + 0.5, cy, scale);
 			if (inView(tx, ty, x, y, w, h, 4)) {
 				drawBeam(g, tx, ty);
+				// 1.8.2: tocar no destino abre o cartão dele, com "Cancelar rota" (antes o destino não era tocável).
+				markers.add(new Marker(tx, ty, new Sel(route.label == null ? "" : route.label, route.dimension, route.x, false, 0, route.z, route.contact)));
 			} else {
 				drawBeamEdge(g, tx, ty, x, y, w, h);
 			}
@@ -708,7 +731,11 @@ final class MapApp extends AppContent {
 			&& os.data.route.dimension.equals(s.dimension());
 		float half = (cw - 12 - 4) / 2f;
 		if (routed) {
-			button(g, "goStop", Lang.t("handyphone.map.cancel_route"), cx0 + 6, by, half, bh, new Color(0x8E8E93), os::cancelRoute);
+			button(g, "goStop", Lang.t("handyphone.map.cancel_route"), cx0 + 6, by, half, bh, new Color(0x8E8E93), () -> {
+				os.cancelRoute();
+				// 1.8.2: o cartão fecha junto (o pino do destino sai com a rota).
+				selected = null;
+			});
 		} else {
 			button(g, "go", Lang.t("handyphone.map.go"), cx0 + 6, by, half, bh, accent, () -> {
 				os.startRoute(s.label(), s.dimension(), s.x(), s.z(), s.contact());

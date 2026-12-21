@@ -44,7 +44,7 @@ final class DevShots {
 	/** Entrou no mundo: começa o roteiro (uns segundos depois, para o mundo carregar). */
 	static void start() {
 		role = role();
-		if (role.equals("vc")) {
+		if (role.equals("vc") || role.equals("open")) {
 			// Videochamada (1.8): roteiro próprio, num mundo local criado por ele.
 			VideoCallShots.start();
 			role = "";

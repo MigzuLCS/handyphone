@@ -77,6 +77,7 @@ public abstract class FirstPersonHandsMixin {
 		// disputavam a imagem). Some no meio da troca de lado, quando o celular está abaixo da tela.
 		boolean mirrored = PhoneHandRenderer.mirrorProgress() >= 0.5f;
 		poseStack.pushPose();
+		long probe = dev.migzu.handyphone.client.os.OpenProbe.begin();
 		PhoneHandRenderer.render(
 			poseStack,
 			submitNodeCollector,
@@ -89,6 +90,7 @@ public abstract class FirstPersonHandsMixin {
 			(stack, armHeight) -> this.renderPlayerArm(stack, submitNodeCollector, lightCoords, armHeight, 0.0F, arm, playerState)
 		);
 		poseStack.popPose();
+		dev.migzu.handyphone.client.os.OpenProbe.end("hand", probe);
 		ci.cancel();
 	}
 }

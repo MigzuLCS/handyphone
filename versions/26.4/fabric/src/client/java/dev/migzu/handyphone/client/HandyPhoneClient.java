@@ -41,7 +41,10 @@ public class HandyPhoneClient implements ClientModInitializer {
 		// Os dois canais (1.8.1): depois de todos os receptores.
 		dev.migzu.handyphone.fabric.client.FabricClientNet.init();
 		// Tecla do celular presa a outro mapeamento (de outro mod, quase sempre): avisa no chat, uma vez por combinação.
-		ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) -> KeyConflictNotice.onJoin());
+		ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) -> {
+			KeyConflictNotice.onJoin();
+			PhoneController.INSTANCE.warmUp();
+		});
 
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
 			PhoneLang.tick(mc);

@@ -241,6 +241,38 @@ public final class PhoneController {
 		return player != null && mc.level != null && mc.gameMode != null && !player.isSpectator() && !player.isSleeping() && !mc.options.hideGui;
 	}
 
+	private static boolean warmedUp;
+
+	/**
+	 * 1.8.2 (item 1, travada ao puxar): chamado ao entrar num mundo, na thread do jogo. A primeira puxada travava o jogo por 350-600 ms:
+	 * as texturas eram criadas naquele quadro e o primeiro desenho do PhoneOS (fontes, temas, Java2D frio) segurava a trava do celular.
+	 * Aqui as texturas nascem na tela de carregamento e um PhoneOS descartável do tema do jogador é desenhado várias vezes numa thread à parte,
+	 * sem a trava ({@link PhoneOS#warmUp}, sem dados do jogador), só para carregar fontes e esquentar o Java2D.
+	 */
+	public void warmUp() {
+		display.ensureTextures();
+		if (warmedUp) {
+			return;
+		}
+		warmedUp = true;
+		String themeId;
+		synchronized (os) {
+			themeId = os.themeId();
+		}
+		Thread thread = new Thread(() -> {
+			long start = System.nanoTime();
+			try {
+				PhoneOS.warmUp(themeId, (float) PhoneDisplay.WIDTH / PhoneOS.FACE_W, 240);
+			} catch (RuntimeException | LinkageError e) {
+				dev.migzu.handyphone.HandyPhoneCore.LOGGER.warn("Phone warm-up failed", e);
+			}
+			dev.migzu.handyphone.HandyPhoneCore.LOGGER.debug("Phone warm-up took {} ms", (System.nanoTime() - start) / 1_000_000L);
+		}, "HandyPhone-Warmup");
+		thread.setDaemon(true);
+		thread.setPriority(Thread.MIN_PRIORITY);
+		thread.start();
+	}
+
 	public void open(boolean startExpanded) {
 		Minecraft mc = Minecraft.getInstance();
 		if (inUse || mc.screen != null || !canPull(mc)) {
@@ -265,6 +297,7 @@ public final class PhoneController {
 			mc.options.setCameraType(CameraType.FIRST_PERSON);
 		}
 		inUse = true;
+		dev.migzu.handyphone.client.os.OpenProbe.opened();
 		wasShown = true;
 		expanded = startExpanded;
 		raise.target = 1;
@@ -451,6 +484,7 @@ public final class PhoneController {
 	 * dormindo ou com a interface oculta ela não é desenhada, e o celular precisa terminar de descer do mesmo jeito).
 	 */
 	public void advance() {
+		dev.migzu.handyphone.client.os.OpenProbe.frame();
 		double dt;
 		if (PhoneClock.VIRTUAL) {
 			// Gravação das cenas: o tempo anda só quando o teste manda (um passo por captura), não com o relógio de verdade.
@@ -484,7 +518,9 @@ public final class PhoneController {
 
 	/** Prepara a textura da tela; chamado por quem desenha o celular. */
 	public void prepareDisplay() {
+		long probe = dev.migzu.handyphone.client.os.OpenProbe.begin();
 		display.prepare();
+		dev.migzu.handyphone.client.os.OpenProbe.end("prepare", probe);
 	}
 
 	public PullAnimations.Variant pull() {

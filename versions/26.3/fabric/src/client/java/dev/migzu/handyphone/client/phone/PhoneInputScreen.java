@@ -218,7 +218,9 @@ public class PhoneInputScreen extends Screen {
 	private void pasteImage() {
 		byte[] image = ClipboardImage.read();
 		synchronized (ctrl.os) {
-			if (image != null) {
+			if (image == ClipboardImage.TOO_BIG) {
+				ctrl.os.notify(Lang.t("handyphone.banner.photos"), Lang.t("handyphone.hud.clipboard_image_too_big", String.valueOf(ClipboardImage.MAX_BYTES / (1024 * 1024))), -1);
+			} else if (image != null) {
 				ctrl.os.importBytes(image, Lang.t("handyphone.hud.pasted_image"));
 			} else {
 				ctrl.os.notify(Lang.t("handyphone.banner.photos"), Lang.t("handyphone.hud.no_clipboard_image"), -1);

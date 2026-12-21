@@ -340,6 +340,15 @@ public final class PhoneDisplay {
 	}
 
 	private void createTextures() {
+		long probe = dev.migzu.handyphone.client.os.OpenProbe.begin();
+		try {
+			createTextures0();
+		} finally {
+			dev.migzu.handyphone.client.os.OpenProbe.end("createTextures", probe);
+		}
+	}
+
+	private void createTextures0() {
 		screen = new LinearTexture("handyphone screen", WIDTH, HEIGHT);
 		body = new LinearTexture("handyphone body", WIDTH, HEIGHT);
 		Minecraft.getInstance().getTextureManager().register(SCREEN_TEXTURE, screen);
@@ -434,12 +443,15 @@ public final class PhoneDisplay {
 				last = start;
 				boolean drew = false;
 				int[] cardPx;
+				long probeLock = dev.migzu.handyphone.client.os.OpenProbe.begin();
 				synchronized (os) {
 					os.step(dt);
 					if (os.consumeDirty() || first) {
 						Graphics2D g = img.createGraphics();
 						g.scale(PIXEL_SCALE, PIXEL_SCALE);
+						long probe = dev.migzu.handyphone.client.os.OpenProbe.begin();
 						os.render(g, PIXEL_SCALE);
+						dev.migzu.handyphone.client.os.OpenProbe.end(first ? "osRenderFirst" : "osRender", probe);
 						g.dispose();
 						PhoneStats.displayDrawNanos += System.nanoTime() - start;
 						PhoneStats.displayDraws++;
@@ -449,6 +461,7 @@ public final class PhoneDisplay {
 					}
 					cardPx = drawCardIfChanged();
 				}
+				dev.migzu.handyphone.client.os.OpenProbe.end("drawLoopLocked", probeLock);
 				if (cardPx != null) {
 					publishCard(cardPx);
 				}

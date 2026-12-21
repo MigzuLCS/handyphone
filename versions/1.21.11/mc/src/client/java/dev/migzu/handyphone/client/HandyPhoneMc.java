@@ -68,6 +68,7 @@ public final class HandyPhoneMc {
 		PhoneWorldModel.reset();
 		// Tecla do celular presa a outro mapeamento (de outro mod, quase sempre): avisa no chat, uma vez por combinação.
 		KeyConflictNotice.onJoin();
+		PhoneController.INSTANCE.warmUp();
 	}
 
 	/** Saiu do mundo ou servidor. */

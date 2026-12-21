@@ -3098,6 +3098,22 @@ public final class PhoneOS {
 		if (!(g.getComposite() instanceof AlphaComposite ac) || ac.getRule() != AlphaComposite.SRC_OVER || ac.getAlpha() < 1f) {
 			return false;
 		}
+		// 1.8.2 (scroll.in, relato da Kuvshinka): o vídeo do vidro é um retângulo atrás da tela, fora do recorte do Java2D. Ele fica só na
+		// parte visível (o recorte da lista e a face do aparelho), como as imagens; antes, rolando, ele podia passar da área da tela.
+		float ox = (float) (t.getTranslateX() / renderScale), oy = (float) (t.getTranslateY() / renderScale);
+		float cx0 = Math.max(x, -ox), cy0 = Math.max(y, -oy), cx1 = Math.min(x + w, FACE_W - ox), cy1 = Math.min(y + h, FACE_H - oy);
+		java.awt.Shape clip = g.getClip();
+		if (clip != null) {
+			java.awt.geom.Rectangle2D b = clip.getBounds2D();
+			cx0 = Math.max(cx0, (float) b.getMinX());
+			cy0 = Math.max(cy0, (float) b.getMinY());
+			cx1 = Math.min(cx1, (float) b.getMaxX());
+			cy1 = Math.min(cy1, (float) b.getMaxY());
+		}
+		if (cx1 - cx0 < 1 || cy1 - cy0 < 1) {
+			// Quase nada à vista: o quadro vai na imagem (recortado pelo Java2D).
+			return false;
+		}
 		Composite old = g.getComposite();
 		g.setComposite(AlphaComposite.Clear);
 		g.fill(new RoundRectangle2D.Float(x, y, w, h, arc, arc));
@@ -3106,8 +3122,8 @@ public final class PhoneOS {
 		float scale = Math.max(w / iw, h / ih);
 		float sw = w / scale / iw, sh = h / scale / ih;
 		float u0 = (1 - sw) / 2f, v0 = (1 - sh) / 2f;
-		float fx = x + (float) (t.getTranslateX() / renderScale), fy = y + (float) (t.getTranslateY() / renderScale);
-		videoSurface = new VideoSurface(id, fx, fy, w, h, u0, v0, u0 + sw, v0 + sh, frames);
+		float su0 = u0 + (cx0 - x) / w * sw, su1 = u0 + (cx1 - x) / w * sw, sv0 = v0 + (cy0 - y) / h * sh, sv1 = v0 + (cy1 - y) / h * sh;
+		videoSurface = new VideoSurface(id, cx0 + ox, cy0 + oy, cx1 - cx0, cy1 - cy0, su0, sv0, su1, sv1, frames);
 		return true;
 	}
 
@@ -6338,6 +6354,33 @@ public final class PhoneOS {
 		os.render(g, pixelScale);
 		g.dispose();
 		return img;
+	}
+
+	/**
+	 * 1.8.2 (travada na primeira puxada): desenha um PhoneOS descartável do tema {@code frames} vezes, numa thread qualquer e sem dados do
+	 * jogador (como o {@link #renderStill}), só para carregar fontes e deixar o Java2D e o JIT quentes antes do primeiro desenho de verdade.
+	 */
+	public static void warmUp(String themeId, float pixelScale, int frames) {
+		PhoneOS os = new PhoneOS();
+		os.still = true;
+		os.stillActivity = PhonePayloads.ACTIVITY_HOME;
+		os.stillContent = new StillContent(os.stillActivity);
+		os.switchTheme(themeId);
+		java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(Math.round(FACE_W * pixelScale), Math.round(FACE_H * pixelScale),
+			java.awt.image.BufferedImage.TYPE_INT_ARGB);
+		for (int i = 0; i < frames; i++) {
+			// A puxada de verdade vai da tela de bloqueio para a inicial: as duas e a passagem entre elas, em ciclos de 1 s.
+			if (i % 60 == 0) {
+				os.setAwake(false);
+			} else if (i % 60 == 15) {
+				os.setAwake(true);
+			}
+			os.step(1 / 60.0);
+			Graphics2D g = img.createGraphics();
+			g.scale(pixelScale, pixelScale);
+			os.render(g, pixelScale);
+			g.dispose();
+		}
 	}
 
 	/** Os temas, na ordem fixa em que viajam pela rede (o índice é o número do tema no pacote de pose). */
