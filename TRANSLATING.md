@@ -1,6 +1,6 @@
 # Fixing or adding a translation
 
-Migzu's HandyPhone is in English and Portuguese, written by hand. **Spanish, French, German and Russian were translated with AI and
+Migzu's HandyPhone is in English and Portuguese, written by hand, and in Turkish, translated by WemmOrange, from the community. **Spanish, French, German and Russian were translated with AI and
 have not been reviewed by native speakers yet**, so they may sound odd or be wrong in places. Corrections are very welcome!
 
 All text lives in one folder: [`common/src/main/resources/assets/handyphone/lang/`](common/src/main/resources/assets/handyphone/lang/).
